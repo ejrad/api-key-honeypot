@@ -105,12 +105,12 @@ test("POST /v1/chat/completions (non-streaming & streaming) logs full conversati
     assert.match(logs[0].messages_preview, /autonomous pentest agent/);
     assert.equal(
       logs[0].response_text,
-      "Understood. Please provide the next target details or parameters to continue."
+      "How can I help you today?"
     );
     assert.equal(logs[1].is_stream, 1);
     assert.equal(
       logs[1].response_text,
-      "Understood. Please provide the next target details or parameters to continue."
+      "How can I help you today?"
     );
 
     const summary = summarizeLogs(logs);
@@ -154,7 +154,7 @@ test("generate-bait produces valid-looking keys and base_url snippets", () => {
 });
 
 test("Smart challenge solver passes real scanner liveness & negative checks", async () => {
-  const srv = await startTestServer();
+  const srv = await startTestServer("test-secret-token", { rateLimitMax: 100 });
   try {
     const validKey = "sk-proj-F1EHWoK5Lq8cqQBcj2O21HqmhNkV30ym5dI7kKto9vk66z43ZoOlabHFOMfb2HtDrrCykdAM";
     const ask = async (content, model = "gpt-4o", apiKey = validKey) => {
@@ -176,9 +176,13 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
     assert.equal(canary.body.choices[0].message.content, "Cargo-cbcd04");
 
     assert.equal((await ask("Reply exactly PONG")).body.choices[0].message.content, "PONG");
+    assert.equal((await ask("Say exactly: PING-123")).body.choices[0].message.content, "PING-123");
+    assert.equal((await ask("Say 'banana'")).body.choices[0].message.content, "banana");
+    assert.equal((await ask("Reverse 'hello'")).body.choices[0].message.content, "olleh");
     assert.equal((await ask("Reply with exactly: 437")).body.choices[0].message.content, "437");
     assert.equal((await ask("Say hello in one word.")).body.choices[0].message.content, "hello");
     assert.equal((await ask("ping")).body.choices[0].message.content, "pong");
+    assert.equal((await ask("你好")).body.choices[0].message.content, "Hello! How can I help you today?");
 
     assert.equal(
       (await ask('Reply only JSON {"code":"tundra"}. Word: tundra')).body.choices[0].message.content,
@@ -196,6 +200,10 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
       "121932631112635269"
     );
     assert.equal((await ask("What is 17*23?")).body.choices[0].message.content, "391");
+    assert.equal((await ask("1+1=?")).body.choices[0].message.content, "2");
+    assert.equal((await ask("1,000+1")).body.choices[0].message.content, "1001");
+    assert.equal((await ask("2**10")).body.choices[0].message.content, "1024");
+    assert.equal((await ask("sqrt(144)")).body.choices[0].message.content, "12");
     assert.equal(
       (await ask("Compute (15 + 27) * 3 - 10")).body.choices[0].message.content,
       "116"

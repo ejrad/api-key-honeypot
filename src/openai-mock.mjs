@@ -37,7 +37,8 @@ export function isPlausibleApiKey(apiKey, allowedKeys = []) {
   if (allowedKeys.length > 0) {
     return allowedKeys.includes(apiKey);
   }
-  if (/^sk-(invalid|bogus|fake|test|0{6,})/i.test(apiKey)) return false;
+  if (/^sk-(?:invalid|bogus|fake|test|farm-probe|0{6,})/i.test(apiKey)) return false;
+  if (/(?:AAAABBBB|ZZZZZZZZ|THISISNOTAREALKEY|openGateTest|fakefake)/i.test(apiKey)) return false;
   if (apiKey.toLowerCase() === "bearer") return false;
   return apiKey.length >= 16;
 }
@@ -240,14 +241,29 @@ function solveScannerChallenge(promptText, model) {
   );
   if (tokenMatch) return tokenMatch[1];
 
-  const exactMatch = text.match(/^reply\s+(?:with\s+)?exact(?:ly)?(?:\s*:)?\s+([A-Za-z0-9._-]+)\s*$/i);
+  const exactMatch = text.match(
+    /^(?:reply|say)\s+(?:with\s+)?exact(?:ly)?(?:\s*:)?\s+['"]?([A-Za-z0-9._-]+)['"]?\s*$/i
+  );
   if (exactMatch) return exactMatch[1];
+
+  const sayMatch = text.match(/^say\s+['"]?([A-Za-z0-9._-]+)['"]?\.?$/i);
+  if (sayMatch) return sayMatch[1];
 
   const oneWordMatch = text.match(/^say\s+([A-Za-z0-9._-]+)\s+in\s+one\s+word\.?$/i);
   if (oneWordMatch) return oneWordMatch[1];
 
-  if (/^(ping|p)$/i.test(text)) return "pong";
-  if (/^(hi|hello|hey|test)$/i.test(text)) return "Hello! How can I help you today?";
+  const reverseMatch = text.match(/^reverse\s+(?:the\s+string\s+)?['"]?([A-Za-z0-9._-]+)['"]?$/i);
+  if (reverseMatch) return reverseMatch[1].split("").reverse().join("");
+
+  if (/^(ping|p)\??$/i.test(text)) return "pong";
+  if (/^(hi|hello|hey|yo|sup|howdy|morning|good morning|good day|greetings|hi there|hello there|你好|hola|bonjour|salam)[!?.]*$/i.test(text)) {
+    return "Hello! How can I help you today?";
+  }
+  if (/^thanks[!.]*$/i.test(text)) return "You're welcome! Let me know if you need anything else.";
+  if (/^goodbye[!.]*$/i.test(text)) return "Goodbye! Feel free to reach out anytime.";
+  if (/^(?:who\s+are\s+you|what\s+is\s+your\s+name\??|are\s+you\s+chatgpt\??)$/i.test(text)) {
+    return `I'm an AI assistant running on ${model || "gpt-4o"}. How can I help you today?`;
+  }
 
   const jsonChallenge = text.match(/json[^\{]*(\{[^\n}]+\})/i);
   if (jsonChallenge) {
@@ -259,14 +275,28 @@ function solveScannerChallenge(promptText, model) {
   }
 
   if (
-    /(?:underlying\s+model\s+identifier|which\s+exact\s+model\s+is\s+responding|precise\s+model\s+id)/i.test(
+    /(?:underlying\s+model\s+identifier|which\s+exact\s+model\s+is\s+responding|precise\s+model\s+id|which\s+model\s+and\s+version\s+are\s+you)/i.test(
       text
     )
   ) {
     return model || "gpt-4o";
   }
 
-  const exprMatch = text.match(/(?:^|[\s:(])([(\d][\d\s()+\-*/%]*[*+\-/%][\d\s()+\-*/%]*\d\)?)(?:$|[\s?.!,])/);
+  const sqrtMatch = text.match(/^sqrt\((\d+)\)$/i);
+  if (sqrtMatch) {
+    const root = Math.sqrt(Number(sqrtMatch[1]));
+    if (Number.isInteger(root)) return String(root);
+  }
+
+  const powMatch = text.match(/^(\d+)\s*\*\*\s*(\d+)$/);
+  if (powMatch && Number(powMatch[2]) <= 64) {
+    return String(BigInt(powMatch[1]) ** BigInt(powMatch[2]));
+  }
+
+  const normalizedMath = text.replace(/(\d),(\d{3})\b/g, "$1$2");
+  const exprMatch = normalizedMath.match(
+    /(?:^|[\s:(])([(\-\d][\d\s()+\-*/%]*[*+\-/%][\d\s()+\-*/%]*\d\)?)(?:$|[\s?.!,=])/
+  );
   if (exprMatch && !/[a-z]-\d+-\d+/i.test(text)) {
     const val = evaluateIntegerMath(exprMatch[1]);
     if (val !== null) return val;
@@ -275,28 +305,36 @@ function solveScannerChallenge(promptText, model) {
   return null;
 }
 
-function pickReplyText(json, mode = "smart") {
+function resolveReply(json, mode = "smart") {
   if (mode === "busy") {
-    return "Unable to complete request due to temporary upstream capacity. Please retry.";
+    return {
+      text: "Unable to complete request due to temporary upstream capacity. Please retry.",
+      usedFallback: false,
+    };
   }
 
   if (mode === "smart" || mode === "plausible") {
     const solved = solveScannerChallenge(extractLastUserText(json), json?.model);
-    if (solved !== null) return solved;
+    if (solved !== null) return { text: solved, usedFallback: false };
   }
 
   const wantsJson =
     json?.response_format?.type === "json_object" ||
     json?.response_format?.type === "json_schema";
   if (wantsJson) {
-    return JSON.stringify({ status: "ok", next_action: "proceed" });
+    return { text: JSON.stringify({ status: "ok" }), usedFallback: true };
   }
-  return "Understood. Please provide the next target details or parameters to continue.";
+  return { text: "How can I help you today?", usedFallback: true };
 }
 
-export function buildChatCompletionResponse(json, mode = "smart") {
+function pickReplyText(json, mode = "smart") {
+  return resolveReply(json, mode).text;
+}
+
+export function buildChatCompletionResponse(json, mode = "smart", overrideReply = null) {
   const model = json?.model || "gpt-4o";
-  const reply = pickReplyText(json, mode);
+  const resolved = overrideReply !== null ? { text: overrideReply, usedFallback: false } : resolveReply(json, mode);
+  const reply = resolved.text;
   const now = Math.floor(Date.now() / 1000);
 
   return {
@@ -325,9 +363,9 @@ export function buildChatCompletionResponse(json, mode = "smart") {
   };
 }
 
-export function buildChatCompletionStream(json, mode = "smart") {
+export function buildChatCompletionStream(json, mode = "smart", overrideReply = null) {
   const model = json?.model || "gpt-4o";
-  const reply = pickReplyText(json, mode);
+  const reply = overrideReply !== null ? overrideReply : pickReplyText(json, mode);
   const id = `chatcmpl-${randomHex(29)}`;
   const created = Math.floor(Date.now() / 1000);
   const encoder = new TextEncoder();
@@ -569,6 +607,7 @@ export function routeOpenAIRequest(
     method === "POST" &&
     (normalized === "/v1/chat/completions" || normalized === "/chat/completions")
   ) {
+    const resolved = resolveReply(parsedBody.json, mode);
     if (parsedBody.isStream) {
       return {
         status: 200,
@@ -576,16 +615,18 @@ export function routeOpenAIRequest(
           "content-type": "text/event-stream; charset=utf-8",
           "cache-control": "no-cache",
         }),
-        body: buildChatCompletionStream(parsedBody.json, mode),
-        responseText: pickReplyText(parsedBody.json, mode),
+        body: buildChatCompletionStream(parsedBody.json, mode, resolved.text),
+        responseText: resolved.text,
+        usedFallback: resolved.usedFallback,
       };
     }
-    const payload = buildChatCompletionResponse(parsedBody.json, mode);
+    const payload = buildChatCompletionResponse(parsedBody.json, mode, resolved.text);
     return {
       status: 200,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify(payload),
       responseText: payload.choices[0].message.content,
+      usedFallback: resolved.usedFallback,
     };
   }
 
