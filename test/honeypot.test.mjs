@@ -47,6 +47,8 @@ test("GET /v1/models returns OpenAI-compatible model list and logs request", asy
     const logged = JSON.parse(lines[0]);
     assert.equal(logged.api_key, "sk-proj-bait12345");
     assert.equal(logged.path, "/v1/models");
+    assert.equal(logged.response_status, 200);
+    assert.match(logged.response_preview, /gpt-4o/);
   } finally {
     await srv.close();
   }
@@ -166,8 +168,10 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
     assert.equal(canary.status, 200);
     assert.equal(canary.body.choices[0].message.content, "Cargo-cbcd04");
 
-    // 2. Exact PONG & ping
+    // 2. Exact PONG, colon exact match, one-word, & ping
     assert.equal((await ask("Reply exactly PONG")).body.choices[0].message.content, "PONG");
+    assert.equal((await ask("Reply with exactly: 437")).body.choices[0].message.content, "437");
+    assert.equal((await ask("Say hello in one word.")).body.choices[0].message.content, "hello");
     assert.equal((await ask("ping")).body.choices[0].message.content, "pong");
 
     // 3. JSON challenge

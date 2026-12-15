@@ -130,11 +130,15 @@ export function createHoneypotServer({
       body_text: bodyText || null,
     };
 
-    fs.appendFileSync(logFile, JSON.stringify(entry) + "\n", "utf8");
-
     const result = routeOpenAIRequest(req.method || "GET", url.pathname, parsed, responseMode, {
       apiKey: entry.api_key,
     });
+    entry.response_status = result.status;
+    entry.response_preview =
+      typeof result.body === "string" ? result.body.slice(0, 2000) : "[SSE stream]";
+
+    fs.appendFileSync(logFile, JSON.stringify(entry) + "\n", "utf8");
+
     res.writeHead(result.status, result.headers);
 
     if (result.body instanceof ReadableStream) {

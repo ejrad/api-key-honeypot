@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS requests (
   model TEXT,
   is_stream INTEGER DEFAULT 0,
   messages_preview TEXT,
+  response_status INTEGER,
+  response_preview TEXT,
   headers_json TEXT,
   body_text TEXT
 );

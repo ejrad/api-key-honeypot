@@ -95,8 +95,9 @@ async function logRequestToD1(env, entry) {
     await env.DB.prepare(
       `INSERT INTO requests (
         id, created_at, method, path, ip, country, city, asn, as_org,
-        user_agent, api_key, model, is_stream, messages_preview, headers_json, body_text
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        user_agent, api_key, model, is_stream, messages_preview,
+        response_status, response_preview, headers_json, body_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         entry.id,
@@ -113,6 +114,8 @@ async function logRequestToD1(env, entry) {
         entry.model,
         entry.is_stream ? 1 : 0,
         entry.messages_preview,
+        entry.response_status,
+        entry.response_preview,
         entry.headers_json,
         entry.body_text
       )
@@ -162,12 +165,6 @@ export default {
       body_text: bodyText || null,
     };
 
-    if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(logRequestToD1(env, entry));
-    } else {
-      await logRequestToD1(env, entry);
-    }
-
     const mode = env.RESPONSE_MODE || "smart";
     const allowedKeys = (env.ALLOWED_KEYS || "")
       .split(",")
@@ -177,6 +174,16 @@ export default {
       apiKey: entry.api_key,
       allowedKeys,
     });
+
+    entry.response_status = result.status;
+    entry.response_preview =
+      typeof result.body === "string" ? result.body.slice(0, 2000) : "[SSE stream]";
+
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(logRequestToD1(env, entry));
+    } else {
+      await logRequestToD1(env, entry);
+    }
 
     return new Response(result.body, {
       status: result.status,

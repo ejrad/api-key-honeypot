@@ -234,8 +234,11 @@ function solveScannerChallenge(promptText, model) {
   );
   if (tokenMatch) return tokenMatch[1];
 
-  const exactMatch = text.match(/^reply\s+(?:with\s+)?exact(?:ly)?\s+([A-Za-z0-9._-]+)\s*$/i);
+  const exactMatch = text.match(/^reply\s+(?:with\s+)?exact(?:ly)?(?:\s*:)?\s+([A-Za-z0-9._-]+)\s*$/i);
   if (exactMatch) return exactMatch[1];
+
+  const oneWordMatch = text.match(/^say\s+([A-Za-z0-9._-]+)\s+in\s+one\s+word\.?$/i);
+  if (oneWordMatch) return oneWordMatch[1];
 
   if (/^(ping|p)$/i.test(text)) return "pong";
   if (/^(hi|hello|hey|test)$/i.test(text)) return "Hello! How can I help you today?";
