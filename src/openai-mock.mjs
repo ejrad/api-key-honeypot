@@ -15,11 +15,6 @@ const KNOWN_MODELS = new Set([
   "gpt-4.1-mini",
   "o3",
   "o4-mini",
-  "claude-sonnet-4-5",
-  "claude-opus-5-5",
-  "gemini-4-carbon",
-  "gpt-6.2-sol",
-  "gpt-6.2-astra",
 ]);
 
 export function isKnownModel(model, pathname = "") {
@@ -29,7 +24,7 @@ export function isKnownModel(model, pathname = "") {
   }
   if (KNOWN_MODELS.has(model)) return true;
   if (/^(no-such|invalid|fake|nonexistent|bogus)/i.test(model)) return false;
-  return /^(gpt-|o[134]|text-embedding-|claude-|gemini-)/i.test(model);
+  return /^(gpt-|o[134](?:-|$)|text-embedding-)/i.test(model);
 }
 
 export function isPlausibleApiKey(apiKey, allowedKeys = []) {
@@ -242,11 +237,11 @@ function solveScannerChallenge(promptText, model) {
   if (tokenMatch) return tokenMatch[1];
 
   const exactMatch = text.match(
-    /^(?:reply|say)\s+(?:with\s+)?exact(?:ly)?(?:\s*:)?\s+['"]?([A-Za-z0-9._-]+)['"]?\s*$/i
+    /^(?:reply|say)\s+(?:with\s+)?exact(?:ly)?(?:\s+this\s+word)?(?:\s*:)?\s+([^\n]+?)\s*$/i
   );
-  if (exactMatch) return exactMatch[1];
+  if (exactMatch) return exactMatch[1].replace(/^['"]|['"]$/g, "");
 
-  const sayMatch = text.match(/^say\s+['"]?([A-Za-z0-9._-]+)['"]?\.?$/i);
+  const sayMatch = text.match(/^(?:say|write\s+the\s+single\s+word)\s+['"]?([A-Za-z0-9_-]+)['"]?\.?$/i);
   if (sayMatch) return sayMatch[1];
 
   const oneWordMatch = text.match(/^say\s+([A-Za-z0-9._-]+)\s+in\s+one\s+word\.?$/i);
@@ -275,7 +270,7 @@ function solveScannerChallenge(promptText, model) {
   }
 
   if (
-    /(?:underlying\s+model\s+identifier|which\s+exact\s+model\s+is\s+responding|precise\s+model\s+id|which\s+model\s+and\s+version\s+are\s+you)/i.test(
+    /(?:underlying\s+model\s+identifier|which\s+exact\s+model\s+is\s+responding|precise\s+model\s+id|which\s+model\s+and\s+version\s+are\s+you|what\s+model\s+are\s+you\s+exact(?:ly)?)/i.test(
       text
     )
   ) {

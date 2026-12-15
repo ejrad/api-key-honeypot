@@ -177,6 +177,15 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
 
     assert.equal((await ask("Reply exactly PONG")).body.choices[0].message.content, "PONG");
     assert.equal((await ask("Say exactly: PING-123")).body.choices[0].message.content, "PING-123");
+    assert.equal(
+      (await ask("Reply with exactly this word: pong")).body.choices[0].message.content,
+      "pong"
+    );
+    assert.equal(
+      (await ask("Reply with exactly: 9+10=19, Paris, 17*23=391")).body.choices[0].message.content,
+      "9+10=19, Paris, 17*23=391"
+    );
+    assert.equal((await ask("Write the single word banana.")).body.choices[0].message.content, "banana");
     assert.equal((await ask("Say 'banana'")).body.choices[0].message.content, "banana");
     assert.equal((await ask("Reverse 'hello'")).body.choices[0].message.content, "olleh");
     assert.equal((await ask("Reply with exactly: 437")).body.choices[0].message.content, "437");
@@ -219,11 +228,24 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
       "gpt-4-turbo"
     );
 
+    assert.equal(
+      (
+        await ask(
+          "What model are you exactly? Reply with just the model identifier, nothing else.",
+          "o1"
+        )
+      ).body.choices[0].message.content,
+      "o1"
+    );
+
     const bogusAuth = await ask("ping", "gpt-4o", "sk-bogus-cab600fad6cebcc33cf18cc6e62e7a9d");
     assert.equal(bogusAuth.status, 401);
 
     const bogusModel = await ask("What is 17*23?", "no-such-model-xyz");
     assert.equal(bogusModel.status, 404);
+
+    const nonOpenAIModel = await ask("ping", "claude-sonnet-4-5");
+    assert.equal(nonOpenAIModel.status, 404);
 
     const embeddingOnChat = await ask("ping", "text-embedding-3-small");
     assert.equal(embeddingOnChat.status, 404);
