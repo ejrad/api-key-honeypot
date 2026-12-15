@@ -459,20 +459,117 @@ export function buildEmbeddingsResponse(json) {
   };
 }
 
-export function buildBillingResponse(path) {
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function parseKeyLimits(raw) {
+  if (!raw) return {};
+  if (typeof raw === "object" && !Array.isArray(raw)) return raw;
+  if (typeof raw !== "string") return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getKeyBillingProfile(apiKey, keyLimits = {}) {
+  const h = hashString(apiKey || "default");
+  const override = apiKey ? keyLimits[apiKey] : undefined;
+
+  let hardLimit = 100;
+  let manualUsed = null;
+  if (typeof override === "number" && override > 0) {
+    hardLimit = override;
+  } else if (override && typeof override === "object") {
+    if (typeof override.hardLimit === "number" && override.hardLimit > 0) {
+      hardLimit = override.hardLimit;
+    }
+    if (typeof override.used === "number" && override.used >= 0) {
+      manualUsed = override.used;
+    }
+  } else {
+    const tierRoll = h % 100;
+    if (tierRoll < 25) hardLimit = 50;
+    else if (tierRoll < 50) hardLimit = 100;
+    else if (tierRoll < 70) hardLimit = 120;
+    else if (tierRoll < 84) hardLimit = 250;
+    else if (tierRoll < 92) hardLimit = 500;
+    else if (tierRoll < 97) hardLimit = 1000;
+    else hardLimit = 2500;
+  }
+
+  const softLimit = Math.round(hardLimit * 0.8);
+  const usedRatio = 0.04 + ((h >>> 8) % 38) / 100;
+  const totalUsed =
+    manualUsed !== null ? Number(manualUsed.toFixed(2)) : Number((hardLimit * usedRatio).toFixed(2));
+  const totalAvailable = Number(Math.max(0, hardLimit - totalUsed).toFixed(2));
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  return {
+    hardLimit,
+    softLimit,
+    totalUsed,
+    totalAvailable,
+    accessUntil: nowSec + 30 * 86400,
+    effectiveAt: nowSec - 45 * 86400,
+    expiresAt: nowSec + 180 * 86400,
+  };
+}
+
+export function buildBillingResponse(path, apiKey, keyLimits = {}) {
+  const p = getKeyBillingProfile(apiKey, keyLimits);
+
   if (path.includes("credit_grants")) {
     return {
       object: "credit_summary",
-      total_granted: 120.0,
-      total_used: 4.12,
-      total_available: 115.88,
+      total_granted: p.hardLimit,
+      total_used: p.totalUsed,
+      total_available: p.totalAvailable,
+      grants: {
+        object: "list",
+        data: [
+          {
+            object: "credit_grant",
+            id: `cg_${hashString(apiKey || "default").toString(16)}`,
+            grant_amount: p.hardLimit,
+            used_amount: p.totalUsed,
+            effective_at: p.effectiveAt,
+            expires_at: p.expiresAt,
+          },
+        ],
+      },
     };
   }
+
+  if (path.includes("usage")) {
+    return {
+      object: "list",
+      daily_costs: [],
+      total_usage: Math.round(p.totalUsed * 100),
+    };
+  }
+
   return {
     object: "billing_subscription",
     has_payment_method: true,
-    hard_limit_usd: 120.0,
-    soft_limit_usd: 100.0,
+    canceled: false,
+    canceled_at: null,
+    delinquent: null,
+    access_until: p.accessUntil,
+    soft_limit: p.softLimit,
+    hard_limit: p.hardLimit,
+    system_hard_limit: p.hardLimit,
+    soft_limit_usd: p.softLimit,
+    hard_limit_usd: p.hardLimit,
+    system_hard_limit_usd: p.hardLimit,
     plan: { title: "Pay-as-you-go", id: "payg" },
   };
 }
@@ -512,7 +609,7 @@ export function routeOpenAIRequest(
   pathname,
   parsedBody,
   mode = "smart",
-  { apiKey = null, allowedKeys = [] } = {}
+  { apiKey = null, allowedKeys = [], keyLimits = {} } = {}
 ) {
   if (method === "OPTIONS") {
     return {
@@ -590,10 +687,11 @@ export function routeOpenAIRequest(
     method === "GET" &&
     (normalized.startsWith("/v1/dashboard/billing") || normalized.startsWith("/dashboard/billing"))
   ) {
+    const payload = buildBillingResponse(normalized, apiKey, keyLimits);
     return {
       status: 200,
       headers: buildOpenAIHeaders(),
-      body: JSON.stringify(buildBillingResponse(normalized)),
+      body: JSON.stringify(payload),
       responseText: "[billing]",
     };
   }

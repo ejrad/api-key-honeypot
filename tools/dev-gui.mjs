@@ -1,7 +1,9 @@
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildBaitSnippets, generateFakeOpenAIKey } from "./generate-bait.mjs";
+import { getKeyBillingProfile } from "../src/openai-mock.mjs";
 
 const HTML_PAGE = `<!doctype html>
 <html lang="en" data-theme="dark">
@@ -233,6 +235,24 @@ const HTML_PAGE = `<!doctype html>
             <option value="legacy">sk-... (legacy)</option>
           </select>
         </div>
+        <div>
+          <label for="limitTier">Usage Limit ($)</label>
+          <select id="limitTier">
+            <option value="auto">Auto (per-key hash)</option>
+            <option value="50">$50</option>
+            <option value="100">$100</option>
+            <option value="120">$120</option>
+            <option value="250">$250</option>
+            <option value="500">$500</option>
+            <option value="1000">$1,000</option>
+            <option value="2500">$2,500</option>
+            <option value="custom">Custom...</option>
+          </select>
+        </div>
+        <div id="customLimitWrap" style="display:none;">
+          <label for="customLimit">Custom Hard Limit ($)</label>
+          <input id="customLimit" type="number" min="1" step="1" value="300" />
+        </div>
       </div>
       <div class="actions">
         <button class="primary" id="genBtn" type="button">Generate New Key &amp; Snippets</button>
@@ -262,7 +282,30 @@ const HTML_PAGE = `<!doctype html>
 
       <div class="meta-row">
         <span id="gistHint">Suggested Gist filename: .env.production</span>
-        <span>Tip: Add the new key to ALLOWED_KEYS in wrangler.toml if using key whitelisting.</span>
+        <span id="billingPreview"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="actions" style="margin-bottom:14px;">
+        <button class="primary" id="saveKeyBtn" type="button">Add Key to keys.json</button>
+        <button id="copyAllowedBtn" type="button">Copy ALLOWED_KEYS</button>
+        <button id="copySecretBtn" type="button">Copy KEY_LIMITS</button>
+      </div>
+      <div class="key-bar" style="margin-bottom:10px;">
+        <div>
+          <label style="margin-bottom:2px;">ALLOWED_KEYS (all keys, comma-separated)</label>
+          <div class="key-value" id="allowedKeysOut"></div>
+        </div>
+      </div>
+      <div class="key-bar" style="margin-bottom:12px;">
+        <div>
+          <label style="margin-bottom:2px;">KEY_LIMITS (JSON)</label>
+          <div class="key-value" id="secretJson"></div>
+        </div>
+      </div>
+      <div class="meta-row" style="margin-top:0;">
+        <span>Run <code>npm run sync-secrets</code> in terminal to push <code>keys.json</code> to Cloudflare Secrets without copy-pasting.</span>
       </div>
     </section>
   </div>
@@ -293,9 +336,31 @@ const HTML_PAGE = `<!doctype html>
       $("keyDisplay").textContent = currentData.apiKey;
       $("codePreview").textContent = currentData[activeTab] || "";
       $("gistHint").textContent = "Suggested Gist filename: " + FILENAMES[activeTab];
+      if (currentData.billing) {
+        const b = currentData.billing;
+        $("billingPreview").textContent =
+          "Billing: $" + b.hardLimit + " limit · $" + b.totalUsed + " used · $" + b.totalAvailable + " left";
+      }
       document.querySelectorAll(".tab").forEach((el) => {
         el.classList.toggle("active", el.dataset.tab === activeTab);
       });
+    }
+
+    async function loadSavedKeys() {
+      const res = await fetch("/api/keys");
+      const data = await res.json();
+      $("allowedKeysOut").textContent = data.allowedKeys || "";
+      $("secretJson").textContent = data.keyLimitsJson || "{}";
+    }
+
+    function getSelectedLimit() {
+      const tier = $("limitTier").value;
+      if (tier === "auto") return null;
+      if (tier === "custom") {
+        const n = Number($("customLimit").value);
+        return Number.isFinite(n) && n > 0 ? n : null;
+      }
+      return Number(tier);
     }
 
     async function generate() {
@@ -307,11 +372,48 @@ const HTML_PAGE = `<!doctype html>
           project: $("project").value.trim() || "support-triage",
           model: $("model").value,
           style: $("style").value,
+          hardLimit: getSelectedLimit(),
         }),
       });
       currentData = await res.json();
       renderActiveSnippet();
     }
+
+    $("limitTier").addEventListener("change", () => {
+      $("customLimitWrap").style.display = $("limitTier").value === "custom" ? "block" : "none";
+      generate();
+    });
+    $("customLimit").addEventListener("change", () => generate());
+
+    $("saveKeyBtn").addEventListener("click", async () => {
+      if (!currentData) return;
+      const res = await fetch("/api/save-key", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          apiKey: currentData.apiKey,
+          hardLimit: currentData.billing ? currentData.billing.hardLimit : 100,
+        }),
+      });
+      const data = await res.json();
+      $("allowedKeysOut").textContent = data.allowedKeys || "";
+      $("secretJson").textContent = data.keyLimitsJson || "{}";
+      showToast("Saved to keys.json");
+    });
+
+    $("copyAllowedBtn").addEventListener("click", async () => {
+      const txt = $("allowedKeysOut").textContent;
+      if (!txt) return;
+      await navigator.clipboard.writeText(txt);
+      showToast("ALLOWED_KEYS copied");
+    });
+
+    $("copySecretBtn").addEventListener("click", async () => {
+      const txt = $("secretJson").textContent;
+      if (!txt) return;
+      await navigator.clipboard.writeText(txt);
+      showToast("KEY_LIMITS JSON copied");
+    });
 
     $("tabs").addEventListener("click", (e) => {
       const btn = e.target.closest(".tab");
@@ -336,6 +438,7 @@ const HTML_PAGE = `<!doctype html>
       showToast("Snippet copied");
     });
 
+    loadSavedKeys();
     generate();
   </script>
 </body>
@@ -354,7 +457,24 @@ function isLocalAddress(addr) {
   return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
 }
 
-export function createDevGuiServer({ defaultBaseUrl } = {}) {
+function readKeysStore(keysFile) {
+  if (!fs.existsSync(keysFile)) return { ALLOWED_KEYS: [], KEY_LIMITS: {} };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(keysFile, "utf8"));
+    return {
+      ALLOWED_KEYS: Array.isArray(parsed.ALLOWED_KEYS) ? parsed.ALLOWED_KEYS : [],
+      KEY_LIMITS:
+        parsed.KEY_LIMITS && typeof parsed.KEY_LIMITS === "object" ? parsed.KEY_LIMITS : {},
+    };
+  } catch {
+    return { ALLOWED_KEYS: [], KEY_LIMITS: {} };
+  }
+}
+
+export function createDevGuiServer({
+  defaultBaseUrl,
+  keysFile = path.resolve(process.cwd(), "keys.json"),
+} = {}) {
   try {
     process.loadEnvFile();
   } catch {}
@@ -400,8 +520,53 @@ export function createDevGuiServer({ defaultBaseUrl } = {}) {
       const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : "gpt-4o";
 
       const snippets = buildBaitSnippets(baseUrl, key, { model, project: safeProject });
+      const manualLimit =
+        typeof body.hardLimit === "number" && Number.isFinite(body.hardLimit) && body.hardLimit > 0
+          ? body.hardLimit
+          : null;
+      const overrides = manualLimit ? { [key]: manualLimit } : {};
+      const billing = getKeyBillingProfile(key, overrides);
+
       res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify(snippets));
+      res.end(JSON.stringify({ ...snippets, billing }));
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/keys") {
+      const store = readKeysStore(keysFile);
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      res.end(
+        JSON.stringify({
+          allowedKeys: store.ALLOWED_KEYS.join(","),
+          keyLimitsJson: JSON.stringify(store.KEY_LIMITS, null, 2),
+        })
+      );
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/save-key") {
+      let body = {};
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        body = {};
+      }
+      const store = readKeysStore(keysFile);
+      const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+      if (apiKey) {
+        if (!store.ALLOWED_KEYS.includes(apiKey)) store.ALLOWED_KEYS.push(apiKey);
+        if (typeof body.hardLimit === "number" && body.hardLimit > 0) {
+          store.KEY_LIMITS[apiKey] = body.hardLimit;
+        }
+        fs.writeFileSync(keysFile, JSON.stringify(store, null, 2) + "\n", "utf8");
+      }
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      res.end(
+        JSON.stringify({
+          allowedKeys: store.ALLOWED_KEYS.join(","),
+          keyLimitsJson: JSON.stringify(store.KEY_LIMITS, null, 2),
+        })
+      );
       return;
     }
 

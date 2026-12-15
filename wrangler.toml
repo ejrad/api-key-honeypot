@@ -4,7 +4,7 @@ compatibility_date = "2025-01-01"
 
 [vars]
 RESPONSE_MODE = "smart"
-ALLOWED_KEYS = "sk-proj-F1EHWoK5Lq8cqQBcj2O21HqmhNkV30ym5dI7kKto9vk66z43ZoOlabHFOMfb2HtDrrCykdAM,sk-proj-KoGPjRoEuxhmDaGWniffHGJXqVCi7ggW9DywwtwkG05uIHRNTD435UGnWx9d0RMcJKyo2fUF,sk-proj-P3jbcTmHjlFpmcu2ulQcFj87XRuZFEceAV1MlQRGIV1xvoAeNHpN4BmtwX9t5EJnHczssw3F,sk-proj-AzRDwRptVYbUPoqHssaEVInz09hcI5FDRE5KRdV9zeETyDxhVMB58XQgJXiZtokI0hQ7PwI2"
+# Set ALLOWED_KEYS and KEY_LIMITS via `npx wrangler secret put` (or .dev.vars locally)
 
 # Create D1 database with: npx wrangler d1 create honeypot-logs
 # Then replace database_id below with the ID printed by wrangler.

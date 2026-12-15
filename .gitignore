@@ -9,4 +9,5 @@ logs-export.json
 logs-export.sql
 interesting-logs.json
 input-logs.json
+keys.json
 logs-export*.json

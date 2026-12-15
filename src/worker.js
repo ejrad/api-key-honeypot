@@ -3,6 +3,7 @@ import {
   constantTimeEqual,
   extractAuthKey,
   normalizeHeaders,
+  parseKeyLimits,
   parseRequestBody,
   routeOpenAIRequest,
 } from "./openai-mock.mjs";
@@ -184,9 +185,11 @@ export default {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    const keyLimits = parseKeyLimits(env.KEY_LIMITS);
     const result = routeOpenAIRequest(request.method, url.pathname, parsed, mode, {
       apiKey: entry.api_key,
       allowedKeys,
+      keyLimits,
     });
 
     entry.response_status = result.status;

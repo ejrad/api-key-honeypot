@@ -328,7 +328,9 @@ test("filterInterestingRows drops scanner noise and keeps real conversations", (
 });
 
 test("dev-gui serves localhost HTML and generates realistic snippets", async () => {
-  const server = createDevGuiServer();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "honeypot-gui-"));
+  const keysFile = path.join(tmpDir, "keys.json");
+  const server = createDevGuiServer({ keysFile });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const addr = server.address();
@@ -349,15 +351,76 @@ test("dev-gui serves localhost HTML and generates realistic snippets", async () 
         project: "billing-sync",
         model: "gpt-4o",
         style: "proj",
+        hardLimit: 500,
       }),
     });
     assert.equal(genRes.status, 200);
     const data = await genRes.json();
     assert.match(data.apiKey, /^sk-proj-/);
+    assert.equal(data.billing.hardLimit, 500);
     assert.match(data.env, /APP_NAME=billing-sync-worker/);
     assert.match(data.dockerCompose, /billing-sync-worker:/);
     assert.match(data.mcpJson, /mcpServers/);
+
+    const saveRes = await fetch(`${base}/api/save-key`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ apiKey: data.apiKey, hardLimit: 500 }),
+    });
+    assert.equal(saveRes.status, 200);
+    const saved = await saveRes.json();
+    assert.match(saved.allowedKeys, new RegExp(data.apiKey));
+    assert.equal(JSON.parse(saved.keyLimitsJson)[data.apiKey], 500);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Billing endpoints return consistent per-key limits, manual overrides, and distinct shapes", async () => {
+  const keyA = "sk-proj-testkeyA1234567890abcdef";
+  const keyB = "sk-proj-testkeyB0987654321fedcba";
+  const srv = await startTestServer("secret", {
+    rateLimitMax: 50,
+    keyLimits: { [keyB]: 750 },
+  });
+  try {
+
+    const sub1 = await (
+      await fetch(`${srv.baseUrl}/v1/dashboard/billing/subscription`, {
+        headers: { Authorization: `Bearer ${keyA}` },
+      })
+    ).json();
+    const sub2 = await (
+      await fetch(`${srv.baseUrl}/v1/dashboard/billing/subscription`, {
+        headers: { Authorization: `Bearer ${keyA}` },
+      })
+    ).json();
+    assert.equal(sub1.hard_limit_usd, sub2.hard_limit_usd);
+    assert.equal(sub1.soft_limit_usd, sub2.soft_limit_usd);
+
+    const usageA = await (
+      await fetch(`${srv.baseUrl}/v1/dashboard/billing/usage`, {
+        headers: { Authorization: `Bearer ${keyA}` },
+      })
+    ).json();
+    const grantsA = await (
+      await fetch(`${srv.baseUrl}/v1/dashboard/billing/credit_grants`, {
+        headers: { Authorization: `Bearer ${keyA}` },
+      })
+    ).json();
+    assert.equal(usageA.object, "list");
+    assert.equal(usageA.total_usage, Math.round(grantsA.total_used * 100));
+    assert.equal(grantsA.total_granted, sub1.hard_limit_usd);
+
+    const subB = await (
+      await fetch(`${srv.baseUrl}/v1/dashboard/billing/subscription`, {
+        headers: { Authorization: `Bearer ${keyB}` },
+      })
+    ).json();
+    assert.equal(subB.hard_limit_usd, 750);
+    assert.equal(subB.soft_limit_usd, 600);
+  } finally {
+    await srv.close();
   }
 });

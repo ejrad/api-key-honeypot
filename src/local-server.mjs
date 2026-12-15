@@ -8,6 +8,7 @@ import {
   constantTimeEqual,
   extractAuthKey,
   normalizeHeaders,
+  parseKeyLimits,
   parseRequestBody,
   routeOpenAIRequest,
 } from "./openai-mock.mjs";
@@ -53,6 +54,11 @@ export function createHoneypotServer({
   responseMode = process.env.RESPONSE_MODE || "smart",
   rateLimitMax = Number(process.env.RATE_LIMIT_MAX || 20),
   rateLimitWindowMs = Number(process.env.RATE_LIMIT_WINDOW_MS || 10_000),
+  allowedKeys = (process.env.ALLOWED_KEYS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+  keyLimits = parseKeyLimits(process.env.KEY_LIMITS),
 } = {}) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const rateLimiter = createRateLimiter({
@@ -149,6 +155,8 @@ export function createHoneypotServer({
 
     const result = routeOpenAIRequest(req.method || "GET", url.pathname, parsed, responseMode, {
       apiKey: entry.api_key,
+      allowedKeys,
+      keyLimits,
     });
     entry.response_status = result.status;
     entry.response_text = result.responseText || null;
