@@ -96,7 +96,10 @@ export function parseRequestBody(bodyText) {
     let messagesPreview = null;
 
     if (Array.isArray(json.messages)) {
-      messagesPreview = json.messages
+      const users = json.messages.filter((m) => m?.role === "user");
+      const others = json.messages.filter((m) => m?.role !== "user");
+      const ordered = [...users.reverse(), ...others];
+      messagesPreview = ordered
         .map((m) => {
           const role = m?.role ?? "unknown";
           const content =
