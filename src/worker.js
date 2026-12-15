@@ -1,12 +1,15 @@
 import {
+  buildRateLimitResponse,
   constantTimeEqual,
   extractAuthKey,
   normalizeHeaders,
   parseRequestBody,
   routeOpenAIRequest,
 } from "./openai-mock.mjs";
+import { createRateLimiter } from "./rate-limit.mjs";
 
 const MAX_BODY_CHARS = 512 * 1024;
+const rateLimiter = createRateLimiter({ maxRequests: 20, windowMs: 10_000 });
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
@@ -134,6 +137,17 @@ export default {
       return handleAdminRequest(url, request, env);
     }
 
+    const headersObj = normalizeHeaders(request.headers);
+    const clientIp = headersObj["cf-connecting-ip"] || headersObj["x-forwarded-for"] || "unknown";
+    const rate = rateLimiter.check(clientIp);
+    if (!rate.allowed) {
+      const limited = buildRateLimitResponse("gpt-4o", rate.retryAfterSec);
+      return new Response(limited.body, {
+        status: limited.status,
+        headers: limited.headers,
+      });
+    }
+
     let bodyText = "";
     if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS") {
       try {
@@ -144,7 +158,6 @@ export default {
     }
 
     const parsed = parseRequestBody(bodyText);
-    const headersObj = normalizeHeaders(request.headers);
     const cf = request.cf || {};
 
     const entry = {

@@ -4,12 +4,14 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import {
+  buildRateLimitResponse,
   constantTimeEqual,
   extractAuthKey,
   normalizeHeaders,
   parseRequestBody,
   routeOpenAIRequest,
 } from "./openai-mock.mjs";
+import { createRateLimiter } from "./rate-limit.mjs";
 
 const MAX_BODY_BYTES = 512 * 1024;
 
@@ -48,9 +50,15 @@ function readJsonl(filePath) {
 export function createHoneypotServer({
   logFile = path.resolve(process.cwd(), "logs/requests.jsonl"),
   adminToken = process.env.ADMIN_TOKEN || "",
-  responseMode = process.env.RESPONSE_MODE || "plausible",
+  responseMode = process.env.RESPONSE_MODE || "smart",
+  rateLimitMax = Number(process.env.RATE_LIMIT_MAX || 20),
+  rateLimitWindowMs = Number(process.env.RATE_LIMIT_WINDOW_MS || 10_000),
 } = {}) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  const rateLimiter = createRateLimiter({
+    maxRequests: rateLimitMax,
+    windowMs: rateLimitWindowMs,
+  });
 
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
@@ -103,13 +111,22 @@ export function createHoneypotServer({
       return;
     }
 
+    const headersObj = normalizeHeaders(req.headers);
+    const clientIp = headersObj["x-forwarded-for"] || req.socket.remoteAddress || "unknown";
+    const rate = rateLimiter.check(clientIp);
+    if (!rate.allowed) {
+      const limited = buildRateLimitResponse("gpt-4o", rate.retryAfterSec);
+      res.writeHead(limited.status, limited.headers);
+      res.end(limited.body);
+      return;
+    }
+
     const bodyText =
       req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS"
         ? await readBody(req)
         : "";
 
     const parsed = parseRequestBody(bodyText);
-    const headersObj = normalizeHeaders(req.headers);
 
     const entry = {
       id: crypto.randomUUID(),

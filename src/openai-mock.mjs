@@ -454,6 +454,26 @@ export function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+export function buildRateLimitResponse(model = "gpt-4o", retryAfterSec = 10) {
+  return {
+    status: 429,
+    headers: buildOpenAIHeaders({
+      "retry-after": String(retryAfterSec),
+      "x-ratelimit-limit-requests": "60",
+      "x-ratelimit-remaining-requests": "0",
+      "x-ratelimit-reset-requests": `${retryAfterSec}s`,
+    }),
+    body: JSON.stringify({
+      error: {
+        message: `Rate limit reached for ${model || "gpt-4o"} on requests per min (RPM): Limit 60, Used 60, Requested 1. Please try again in ${retryAfterSec}s.`,
+        type: "requests",
+        param: null,
+        code: "rate_limit_exceeded",
+      },
+    }),
+  };
+}
+
 export function routeOpenAIRequest(
   method,
   pathname,

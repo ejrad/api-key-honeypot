@@ -5,4 +5,7 @@ logs/
 .env
 .env.*
 *.jsonl
+logs-export.json
+logs-export.sql
+interesting-logs.json
 logs-export*.json

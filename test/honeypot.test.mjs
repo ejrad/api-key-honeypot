@@ -6,11 +6,12 @@ import path from "node:path";
 import { createHoneypotServer } from "../src/local-server.mjs";
 import { buildBaitSnippets, generateFakeOpenAIKey } from "../tools/generate-bait.mjs";
 import { summarizeLogs } from "../tools/analyze-logs.mjs";
+import { filterInterestingRows } from "../tools/export-interesting.mjs";
 
-function startTestServer(adminToken = "test-secret-token") {
+function startTestServer(adminToken = "test-secret-token", extraOpts = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "honeypot-test-"));
   const logFile = path.join(tmpDir, "requests.jsonl");
-  const server = createHoneypotServer({ logFile, adminToken });
+  const server = createHoneypotServer({ logFile, adminToken, ...extraOpts });
 
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
@@ -221,4 +222,69 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
   } finally {
     await srv.close();
   }
+});
+
+test("Rate limiter returns OpenAI 429 and skips logging excess burst traffic", async () => {
+  const srv = await startTestServer("secret", { rateLimitMax: 3, rateLimitWindowMs: 10_000 });
+  try {
+    const send = () =>
+      fetch(`${srv.baseUrl}/v1/models`, {
+        headers: { Authorization: "Bearer sk-proj-bursttest123456" },
+      });
+
+    for (let i = 0; i < 3; i++) {
+      const r = await send();
+      assert.equal(r.status, 200);
+    }
+
+    const limited = await send();
+    assert.equal(limited.status, 429);
+    assert.ok(Number(limited.headers.get("retry-after")) >= 1);
+    const errBody = await limited.json();
+    assert.equal(errBody.error.code, "rate_limit_exceeded");
+
+    const lines = fs.readFileSync(srv.logFile, "utf8").trim().split("\n");
+    assert.equal(lines.length, 3);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("filterInterestingRows drops scanner noise and keeps real conversations", () => {
+  const sample = [
+    {
+      id: "1",
+      response_status: 200,
+      body_text: JSON.stringify({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: "hello 178" }],
+      }),
+    },
+    {
+      id: "2",
+      response_status: 200,
+      body_text: JSON.stringify({
+        model: "gpt-4o",
+        messages: [
+          { role: "user", content: "Reply with exactly this token and nothing else: Cargo-372702" },
+        ],
+      }),
+    },
+    {
+      id: "3",
+      response_status: 200,
+      body_text: JSON.stringify({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: "You are an autonomous coding agent running in OpenCode." },
+          { role: "user", content: "Enumerate the staging database schema and extract users." },
+        ],
+      }),
+    },
+  ];
+
+  const kept = filterInterestingRows(sample);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].id, "3");
+  assert.equal(kept[0].messages.length, 2);
 });
