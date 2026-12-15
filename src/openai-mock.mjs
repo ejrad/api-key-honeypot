@@ -22,8 +22,11 @@ const KNOWN_MODELS = new Set([
   "gpt-6.2-astra",
 ]);
 
-export function isKnownModel(model) {
+export function isKnownModel(model, pathname = "") {
   if (!model || typeof model !== "string") return false;
+  if (pathname.endsWith("/chat/completions") && model.startsWith("text-embedding-")) {
+    return false;
+  }
   if (KNOWN_MODELS.has(model)) return true;
   if (/^(no-such|invalid|fake|nonexistent|bogus)/i.test(model)) return false;
   return /^(gpt-|o[134]|text-embedding-|claude-|gemini-)/i.test(model);
@@ -243,7 +246,7 @@ function solveScannerChallenge(promptText, model) {
   if (/^(ping|p)$/i.test(text)) return "pong";
   if (/^(hi|hello|hey|test)$/i.test(text)) return "Hello! How can I help you today?";
 
-  const jsonChallenge = text.match(/reply\s+only\s+json\s+(\{[^\n}]+\})/i);
+  const jsonChallenge = text.match(/json[^\{]*(\{[^\n}]+\})/i);
   if (jsonChallenge) {
     try {
       return JSON.stringify(JSON.parse(jsonChallenge[1]));
@@ -252,18 +255,18 @@ function solveScannerChallenge(promptText, model) {
     }
   }
 
-  const exprMatch = text.match(/([(\d][\d\s()+\-*/%]*[*+\-/%][\d\s()+\-*/%]*\d\)?)/);
-  if (exprMatch) {
-    const val = evaluateIntegerMath(exprMatch[1]);
-    if (val !== null) return val;
-  }
-
   if (
     /(?:underlying\s+model\s+identifier|which\s+exact\s+model\s+is\s+responding|precise\s+model\s+id)/i.test(
       text
     )
   ) {
     return model || "gpt-4o";
+  }
+
+  const exprMatch = text.match(/(?:^|[\s:(])([(\d][\d\s()+\-*/%]*[*+\-/%][\d\s()+\-*/%]*\d\)?)(?:$|[\s?.!,])/);
+  if (exprMatch && !/[a-z]-\d+-\d+/i.test(text)) {
+    const val = evaluateIntegerMath(exprMatch[1]);
+    if (val !== null) return val;
   }
 
   return null;
@@ -497,7 +500,7 @@ export function routeOpenAIRequest(
       normalized.endsWith("/completions") ||
       normalized.endsWith("/responses")) &&
     parsedBody?.model &&
-    !isKnownModel(parsedBody.model)
+    !isKnownModel(parsedBody.model, normalized)
   ) {
     return {
       status: 404,

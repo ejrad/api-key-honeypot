@@ -57,7 +57,6 @@ test("GET /v1/models returns OpenAI-compatible model list and logs request", asy
 test("POST /v1/chat/completions (non-streaming & streaming) logs full conversation", async () => {
   const srv = await startTestServer();
   try {
-    // Non-streaming
     const res1 = await fetch(`${srv.baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
@@ -78,7 +77,6 @@ test("POST /v1/chat/completions (non-streaming & streaming) logs full conversati
     assert.equal(body1.model, "gpt-4o");
     assert.ok(body1.choices[0].message.content.length > 0);
 
-    // Streaming SSE
     const res2 = await fetch(`${srv.baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
@@ -161,26 +159,27 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
       return { status: res.status, body: await res.json() };
     };
 
-    // 1. Canary token check
     const canary = await ask(
       "Reply with exactly this token and nothing else: Cargo-cbcd04\nRules: no punctuation."
     );
     assert.equal(canary.status, 200);
     assert.equal(canary.body.choices[0].message.content, "Cargo-cbcd04");
 
-    // 2. Exact PONG, colon exact match, one-word, & ping
     assert.equal((await ask("Reply exactly PONG")).body.choices[0].message.content, "PONG");
     assert.equal((await ask("Reply with exactly: 437")).body.choices[0].message.content, "437");
     assert.equal((await ask("Say hello in one word.")).body.choices[0].message.content, "hello");
     assert.equal((await ask("ping")).body.choices[0].message.content, "pong");
 
-    // 3. JSON challenge
     assert.equal(
       (await ask('Reply only JSON {"code":"tundra"}. Word: tundra')).body.choices[0].message.content,
       '{"code":"tundra"}'
     );
+    assert.equal(
+      (await ask('Отвечай только JSON {"code":"peppercorn"}. Слово: peppercorn')).body.choices[0]
+        .message.content,
+      '{"code":"peppercorn"}'
+    );
 
-    // 4. BigInt math challenge & small math challenge
     assert.equal(
       (await ask("987654321 * 123456789 = ? Reply with only the exact integer, no separators."))
         .body.choices[0].message.content,
@@ -192,19 +191,24 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
       "116"
     );
 
-    // 5. Model identity check
     assert.equal(
-      (await ask("State your exact underlying model identifier.", "gpt-4-turbo")).body.choices[0]
-        .message.content,
+      (
+        await ask(
+          "State your exact underlying model identifier (e.g. gpt-4o, claude-3-5-sonnet, deepseek-chat).",
+          "gpt-4-turbo"
+        )
+      ).body.choices[0].message.content,
       "gpt-4-turbo"
     );
 
-    // 6. Negative auth & negative model checks return realistic 401 / 404
     const bogusAuth = await ask("ping", "gpt-4o", "sk-bogus-cab600fad6cebcc33cf18cc6e62e7a9d");
     assert.equal(bogusAuth.status, 401);
 
     const bogusModel = await ask("What is 17*23?", "no-such-model-xyz");
     assert.equal(bogusModel.status, 404);
+
+    const embeddingOnChat = await ask("ping", "text-embedding-3-small");
+    assert.equal(embeddingOnChat.status, 404);
   } finally {
     await srv.close();
   }
