@@ -115,15 +115,15 @@ test("POST /v1/chat/completions (non-streaming & streaming) logs full conversati
 test("Admin endpoints enforce ADMIN_TOKEN authentication", async () => {
   const srv = await startTestServer("super-secret");
   try {
-    const unauth = await fetch(`${srv.baseUrl}/_honeypot/stats`);
+    const unauth = await fetch(`${srv.baseUrl}/_internal/stats`);
     assert.equal(unauth.status, 401);
 
-    const wrong = await fetch(`${srv.baseUrl}/_honeypot/logs`, {
+    const wrong = await fetch(`${srv.baseUrl}/_internal/logs`, {
       headers: { Authorization: "Bearer wrong-token" },
     });
     assert.equal(wrong.status, 401);
 
-    const ok = await fetch(`${srv.baseUrl}/_honeypot/stats`, {
+    const ok = await fetch(`${srv.baseUrl}/_internal/stats`, {
       headers: { Authorization: "Bearer super-secret" },
     });
     assert.equal(ok.status, 200);

@@ -2,8 +2,8 @@
 /**
  * Generate realistic fake OpenAI API keys + bait snippets for GitHub Gists / repos.
  * Usage:
- *   node tools/generate-bait.mjs --url https://your-honeypot.workers.dev/v1
- *   node tools/generate-bait.mjs --url https://your-honeypot.workers.dev/v1 --format env
+ *   node tools/generate-bait.mjs --url https://your-gateway.workers.dev/v1
+ *   node tools/generate-bait.mjs --url https://your-gateway.workers.dev/v1 --format env
  */
 
 import { pathToFileURL } from "node:url";
@@ -69,7 +69,7 @@ export function buildBaitSnippets(baseUrl, apiKey) {
 }
 
 function parseArgs(argv) {
-  const args = { url: "https://your-honeypot.workers.dev/v1", format: "all", style: "proj" };
+  const args = { url: "https://your-gateway.workers.dev/v1", format: "all", style: "proj" };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--url" && argv[i + 1]) args.url = argv[++i];
     else if (argv[i] === "--format" && argv[i + 1]) args.format = argv[++i];

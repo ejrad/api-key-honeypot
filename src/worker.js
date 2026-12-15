@@ -34,7 +34,7 @@ async function handleAdminRequest(url, request, env) {
     return jsonResponse({ error: "D1 database binding (DB) not configured" }, 503);
   }
 
-  if (url.pathname === "/_honeypot/stats") {
+  if (url.pathname === "/_internal/stats") {
     const totals = await env.DB.prepare(
       `SELECT
         COUNT(*) AS total_requests,
@@ -62,7 +62,7 @@ async function handleAdminRequest(url, request, env) {
     return jsonResponse({ totals, topCountries, topKeys, topPaths });
   }
 
-  if (url.pathname === "/_honeypot/logs") {
+  if (url.pathname === "/_internal/logs") {
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 100), 1), 1000);
     const offset = Math.max(Number(url.searchParams.get("offset") || 0), 0);
     const apiKeyFilter = url.searchParams.get("api_key");
@@ -118,7 +118,7 @@ async function logRequestToD1(env, entry) {
       )
       .run();
   } catch (err) {
-    console.error("Failed to insert honeypot log into D1:", err);
+    console.error("Failed to insert request log into D1:", err);
   }
 }
 
@@ -126,7 +126,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    if (url.pathname.startsWith("/_honeypot/")) {
+    if (url.pathname.startsWith("/_internal/")) {
       return handleAdminRequest(url, request, env);
     }
 

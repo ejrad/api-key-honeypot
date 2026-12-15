@@ -55,7 +55,7 @@ export function createHoneypotServer({
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
-    if (url.pathname.startsWith("/_honeypot/")) {
+    if (url.pathname.startsWith("/_internal/")) {
       if (!adminToken) {
         res.writeHead(503, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: "ADMIN_TOKEN not configured" }));
@@ -69,7 +69,7 @@ export function createHoneypotServer({
       }
 
       const entries = readJsonl(logFile).reverse();
-      if (url.pathname === "/_honeypot/stats") {
+      if (url.pathname === "/_internal/stats") {
         const uniqueIps = new Set(entries.map((e) => e.ip).filter(Boolean)).size;
         const uniqueKeys = new Set(entries.map((e) => e.api_key).filter(Boolean)).size;
         const aiPrompts = entries.filter(
@@ -89,7 +89,7 @@ export function createHoneypotServer({
         return;
       }
 
-      if (url.pathname === "/_honeypot/logs") {
+      if (url.pathname === "/_internal/logs") {
         const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 100), 1), 1000);
         const offset = Math.max(Number(url.searchParams.get("offset") || 0), 0);
         const slice = entries.slice(offset, offset + limit);

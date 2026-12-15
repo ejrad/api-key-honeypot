@@ -74,7 +74,7 @@ async function loadLogs(args) {
       throw new Error("--token (or ADMIN_TOKEN env var) is required when using --url");
     }
     const base = args.url.replace(/\/+$/, "");
-    const endpoint = `${base}/_honeypot/logs?limit=${args.limit}${args.onlyChat ? "&only_chat=1" : ""}`;
+    const endpoint = `${base}/_internal/logs?limit=${args.limit}${args.onlyChat ? "&only_chat=1" : ""}`;
     const res = await fetch(endpoint, {
       headers: { Authorization: `Bearer ${args.token}` },
     });

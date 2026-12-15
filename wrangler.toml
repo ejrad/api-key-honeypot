@@ -1,4 +1,4 @@
-name = "openai-api-honeypot"
+name = "gateway"
 main = "src/worker.js"
 compatibility_date = "2025-01-01"
 
@@ -10,4 +10,4 @@ RESPONSE_MODE = "plausible"
 [[d1_databases]]
 binding = "DB"
 database_name = "honeypot-logs"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "b30b74b8-f9a6-450e-a6e9-247810c78d06"
