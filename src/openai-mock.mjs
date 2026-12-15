@@ -1,8 +1,3 @@
-/**
- * Shared OpenAI-compatible mock response builder & request parser.
- * Zero external dependencies — runs identically on Cloudflare Workers and Node.js.
- */
-
 const DEFAULT_MODELS = [
   { id: "gpt-4o", created: 1715367049, owned_by: "system" },
   { id: "gpt-4o-mini", created: 1721172741, owned_by: "system" },
@@ -12,6 +7,37 @@ const DEFAULT_MODELS = [
   { id: "o3-mini", created: 1737146383, owned_by: "system" },
   { id: "text-embedding-3-small", created: 1705948997, owned_by: "system" },
 ];
+
+const KNOWN_MODELS = new Set([
+  ...DEFAULT_MODELS.map((m) => m.id),
+  "gpt-4",
+  "gpt-4.1",
+  "gpt-4.1-mini",
+  "o3",
+  "o4-mini",
+  "claude-sonnet-4-5",
+  "claude-opus-5-5",
+  "gemini-4-carbon",
+  "gpt-6.2-sol",
+  "gpt-6.2-astra",
+]);
+
+export function isKnownModel(model) {
+  if (!model || typeof model !== "string") return false;
+  if (KNOWN_MODELS.has(model)) return true;
+  if (/^(no-such|invalid|fake|nonexistent|bogus)/i.test(model)) return false;
+  return /^(gpt-|o[134]|text-embedding-|claude-|gemini-)/i.test(model);
+}
+
+export function isPlausibleApiKey(apiKey, allowedKeys = []) {
+  if (!apiKey || typeof apiKey !== "string") return false;
+  if (allowedKeys.length > 0) {
+    return allowedKeys.includes(apiKey);
+  }
+  if (/^sk-(invalid|bogus|fake|test|0{6,})/i.test(apiKey)) return false;
+  if (apiKey.toLowerCase() === "bearer") return false;
+  return apiKey.length >= 16;
+}
 
 export function randomHex(length = 24) {
   const bytes = new Uint8Array(Math.ceil(length / 2));
@@ -122,10 +148,134 @@ export function buildModelsResponse() {
   };
 }
 
-function pickReplyText(json, mode = "plausible") {
+function extractLastUserText(json) {
+  if (Array.isArray(json?.messages)) {
+    for (let i = json.messages.length - 1; i >= 0; i--) {
+      const m = json.messages[i];
+      if (m?.role === "user") {
+        if (typeof m.content === "string") return m.content;
+        if (Array.isArray(m.content)) {
+          return m.content.map((p) => p?.text || "").join(" ");
+        }
+      }
+    }
+  }
+  if (typeof json?.input === "string") return json.input;
+  if (typeof json?.prompt === "string") return json.prompt;
+  return "";
+}
+
+function evaluateIntegerMath(expr) {
+  const tokens = expr.match(/\d+|[()+\-*/%]/g);
+  if (!tokens) return null;
+  let pos = 0;
+
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  function parseFactor() {
+    const tok = peek();
+    if (tok === "(") {
+      consume();
+      const val = parseExpr();
+      if (val === null || consume() !== ")") return null;
+      return val;
+    }
+    if (tok === "-") {
+      consume();
+      const val = parseFactor();
+      return val === null ? null : -val;
+    }
+    if (tok && /^\d+$/.test(tok)) {
+      consume();
+      return BigInt(tok);
+    }
+    return null;
+  }
+
+  function parseTerm() {
+    let left = parseFactor();
+    if (left === null) return null;
+    while (peek() === "*" || peek() === "/" || peek() === "%") {
+      const op = consume();
+      const right = parseFactor();
+      if (right === null) return null;
+      if ((op === "/" || op === "%") && right === 0n) return null;
+      if (op === "*") left *= right;
+      else if (op === "/") left /= right;
+      else left %= right;
+    }
+    return left;
+  }
+
+  function parseExpr() {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (peek() === "+" || peek() === "-") {
+      const op = consume();
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  }
+
+  const result = parseExpr();
+  if (result === null || pos !== tokens.length) return null;
+  return String(result);
+}
+
+function solveScannerChallenge(promptText, model) {
+  const text = (promptText || "").trim();
+  if (!text) return null;
+
+  const tokenMatch = text.match(
+    /reply\s+with\s+exactly\s+this\s+token(?:\s+and\s+nothing\s+else)?\s*:\s*([A-Za-z0-9._-]+)/i
+  );
+  if (tokenMatch) return tokenMatch[1];
+
+  const exactMatch = text.match(/^reply\s+(?:with\s+)?exact(?:ly)?\s+([A-Za-z0-9._-]+)\s*$/i);
+  if (exactMatch) return exactMatch[1];
+
+  if (/^(ping|p)$/i.test(text)) return "pong";
+  if (/^(hi|hello|hey|test)$/i.test(text)) return "Hello! How can I help you today?";
+
+  const jsonChallenge = text.match(/reply\s+only\s+json\s+(\{[^\n}]+\})/i);
+  if (jsonChallenge) {
+    try {
+      return JSON.stringify(JSON.parse(jsonChallenge[1]));
+    } catch {
+      return jsonChallenge[1];
+    }
+  }
+
+  const exprMatch = text.match(/([(\d][\d\s()+\-*/%]*[*+\-/%][\d\s()+\-*/%]*\d\)?)/);
+  if (exprMatch) {
+    const val = evaluateIntegerMath(exprMatch[1]);
+    if (val !== null) return val;
+  }
+
+  if (
+    /(?:underlying\s+model\s+identifier|which\s+exact\s+model\s+is\s+responding|precise\s+model\s+id)/i.test(
+      text
+    )
+  ) {
+    return model || "gpt-4o";
+  }
+
+  return null;
+}
+
+function pickReplyText(json, mode = "smart") {
   if (mode === "busy") {
     return "Unable to complete request due to temporary upstream capacity. Please retry.";
   }
+
+  if (mode === "smart" || mode === "plausible") {
+    const solved = solveScannerChallenge(extractLastUserText(json), json?.model);
+    if (solved !== null) return solved;
+  }
+
   const wantsJson =
     json?.response_format?.type === "json_object" ||
     json?.response_format?.type === "json_schema";
@@ -135,7 +285,7 @@ function pickReplyText(json, mode = "plausible") {
   return "Understood. Please provide the next target details or parameters to continue.";
 }
 
-export function buildChatCompletionResponse(json, mode = "plausible") {
+export function buildChatCompletionResponse(json, mode = "smart") {
   const model = json?.model || "gpt-4o";
   const reply = pickReplyText(json, mode);
   const now = Math.floor(Date.now() / 1000);
@@ -166,7 +316,7 @@ export function buildChatCompletionResponse(json, mode = "plausible") {
   };
 }
 
-export function buildChatCompletionStream(json, mode = "plausible") {
+export function buildChatCompletionStream(json, mode = "smart") {
   const model = json?.model || "gpt-4o";
   const reply = pickReplyText(json, mode);
   const id = `chatcmpl-${randomHex(29)}`;
@@ -215,7 +365,7 @@ export function buildChatCompletionStream(json, mode = "plausible") {
   });
 }
 
-export function buildCompletionsResponse(json, mode = "plausible") {
+export function buildCompletionsResponse(json, mode = "smart") {
   const model = json?.model || "gpt-3.5-turbo-instruct";
   return {
     id: `cmpl-${randomHex(29)}`,
@@ -234,7 +384,7 @@ export function buildCompletionsResponse(json, mode = "plausible") {
   };
 }
 
-export function buildResponsesApiResponse(json, mode = "plausible") {
+export function buildResponsesApiResponse(json, mode = "smart") {
   const model = json?.model || "gpt-4o";
   const reply = pickReplyText(json, mode);
   return {
@@ -295,11 +445,13 @@ export function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
-/**
- * Route an incoming OpenAI-compatible request and return { status, headers, body }.
- * `body` is either a string or a ReadableStream (for SSE streaming).
- */
-export function routeOpenAIRequest(method, pathname, parsedBody, mode = "plausible") {
+export function routeOpenAIRequest(
+  method,
+  pathname,
+  parsedBody,
+  mode = "smart",
+  { apiKey = null, allowedKeys = [] } = {}
+) {
   if (method === "OPTIONS") {
     return {
       status: 204,
@@ -309,6 +461,54 @@ export function routeOpenAIRequest(method, pathname, parsedBody, mode = "plausib
   }
 
   const normalized = pathname.replace(/\/+$/, "") || "/";
+
+  if (method === "GET" && (normalized === "/" || normalized === "/health" || normalized === "/v1")) {
+    return {
+      status: 200,
+      headers: buildOpenAIHeaders(),
+      body: JSON.stringify({
+        message: "OpenAI API compatible gateway",
+        status: "ok",
+      }),
+    };
+  }
+
+  if (!isPlausibleApiKey(apiKey, allowedKeys)) {
+    return {
+      status: 401,
+      headers: buildOpenAIHeaders(),
+      body: JSON.stringify({
+        error: {
+          message: `Incorrect API key provided: ${apiKey || "(empty)"}. You can find your API key at https://platform.openai.com/account/api-keys.`,
+          type: "invalid_request_error",
+          param: null,
+          code: "invalid_api_key",
+        },
+      }),
+    };
+  }
+
+  if (
+    method === "POST" &&
+    (normalized.endsWith("/chat/completions") ||
+      normalized.endsWith("/completions") ||
+      normalized.endsWith("/responses")) &&
+    parsedBody?.model &&
+    !isKnownModel(parsedBody.model)
+  ) {
+    return {
+      status: 404,
+      headers: buildOpenAIHeaders(),
+      body: JSON.stringify({
+        error: {
+          message: `The model \`${parsedBody.model}\` does not exist or you do not have access to it.`,
+          type: "invalid_request_error",
+          param: null,
+          code: "model_not_found",
+        },
+      }),
+    };
+  }
 
   if (method === "GET" && (normalized === "/v1/models" || normalized === "/models")) {
     return {
@@ -371,17 +571,6 @@ export function routeOpenAIRequest(method, pathname, parsedBody, mode = "plausib
       status: 200,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify(buildEmbeddingsResponse(parsedBody.json)),
-    };
-  }
-
-  if (method === "GET" && (normalized === "/" || normalized === "/health")) {
-    return {
-      status: 200,
-      headers: buildOpenAIHeaders(),
-      body: JSON.stringify({
-        message: "OpenAI API compatible gateway",
-        status: "ok",
-      }),
     };
   }
 

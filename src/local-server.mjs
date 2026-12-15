@@ -132,7 +132,9 @@ export function createHoneypotServer({
 
     fs.appendFileSync(logFile, JSON.stringify(entry) + "\n", "utf8");
 
-    const result = routeOpenAIRequest(req.method || "GET", url.pathname, parsed, responseMode);
+    const result = routeOpenAIRequest(req.method || "GET", url.pathname, parsed, responseMode, {
+      apiKey: entry.api_key,
+    });
     res.writeHead(result.status, result.headers);
 
     if (result.body instanceof ReadableStream) {

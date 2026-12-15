@@ -168,8 +168,15 @@ export default {
       await logRequestToD1(env, entry);
     }
 
-    const mode = env.RESPONSE_MODE || "plausible";
-    const result = routeOpenAIRequest(request.method, url.pathname, parsed, mode);
+    const mode = env.RESPONSE_MODE || "smart";
+    const allowedKeys = (env.ALLOWED_KEYS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const result = routeOpenAIRequest(request.method, url.pathname, parsed, mode, {
+      apiKey: entry.api_key,
+      allowedKeys,
+    });
 
     return new Response(result.body, {
       status: result.status,

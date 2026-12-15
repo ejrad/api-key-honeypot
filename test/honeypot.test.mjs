@@ -142,3 +142,66 @@ test("generate-bait produces valid-looking keys and base_url snippets", () => {
   assert.match(snippets.env, /OPENAI_API_KEY=sk-proj-/);
   assert.match(snippets.python, /base_url="https:\/\/my-honeypot\.workers\.dev\/v1"/);
 });
+
+test("Smart challenge solver passes real scanner liveness & negative checks", async () => {
+  const srv = await startTestServer();
+  try {
+    const validKey = "sk-proj-F1EHWoK5Lq8cqQBcj2O21HqmhNkV30ym5dI7kKto9vk66z43ZoOlabHFOMfb2HtDrrCykdAM";
+    const ask = async (content, model = "gpt-4o", apiKey = validKey) => {
+      const res = await fetch(`${srv.baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({ model, messages: [{ role: "user", content }] }),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+
+    // 1. Canary token check
+    const canary = await ask(
+      "Reply with exactly this token and nothing else: Cargo-cbcd04\nRules: no punctuation."
+    );
+    assert.equal(canary.status, 200);
+    assert.equal(canary.body.choices[0].message.content, "Cargo-cbcd04");
+
+    // 2. Exact PONG & ping
+    assert.equal((await ask("Reply exactly PONG")).body.choices[0].message.content, "PONG");
+    assert.equal((await ask("ping")).body.choices[0].message.content, "pong");
+
+    // 3. JSON challenge
+    assert.equal(
+      (await ask('Reply only JSON {"code":"tundra"}. Word: tundra')).body.choices[0].message.content,
+      '{"code":"tundra"}'
+    );
+
+    // 4. BigInt math challenge & small math challenge
+    assert.equal(
+      (await ask("987654321 * 123456789 = ? Reply with only the exact integer, no separators."))
+        .body.choices[0].message.content,
+      "121932631112635269"
+    );
+    assert.equal((await ask("What is 17*23?")).body.choices[0].message.content, "391");
+    assert.equal(
+      (await ask("Compute (15 + 27) * 3 - 10")).body.choices[0].message.content,
+      "116"
+    );
+
+    // 5. Model identity check
+    assert.equal(
+      (await ask("State your exact underlying model identifier.", "gpt-4-turbo")).body.choices[0]
+        .message.content,
+      "gpt-4-turbo"
+    );
+
+    // 6. Negative auth & negative model checks return realistic 401 / 404
+    const bogusAuth = await ask("ping", "gpt-4o", "sk-bogus-cab600fad6cebcc33cf18cc6e62e7a9d");
+    assert.equal(bogusAuth.status, 401);
+
+    const bogusModel = await ask("What is 17*23?", "no-such-model-xyz");
+    assert.equal(bogusModel.status, 404);
+  } finally {
+    await srv.close();
+  }
+});
