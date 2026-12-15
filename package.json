@@ -1,0 +1,16 @@
+{
+  "name": "api-key-honeypot",
+  "version": "1.0.0",
+  "description": "Zero-cost OpenAI-compatible API key honeypot for capturing scanner & attacker traffic",
+  "type": "module",
+  "scripts": {
+    "start": "node src/local-server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "bait": "node tools/generate-bait.mjs",
+    "analyze": "node tools/analyze-logs.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

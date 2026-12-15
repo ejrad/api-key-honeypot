@@ -1,0 +1,179 @@
+import {
+  constantTimeEqual,
+  extractAuthKey,
+  normalizeHeaders,
+  parseRequestBody,
+  routeOpenAIRequest,
+} from "./openai-mock.mjs";
+
+const MAX_BODY_CHARS = 512 * 1024;
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data, null, 2), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+function isAuthorizedAdmin(request, env) {
+  const expected = env.ADMIN_TOKEN;
+  if (!expected) return { ok: false, reason: "ADMIN_TOKEN not configured" };
+  const provided = extractAuthKey(request.headers);
+  if (!provided || !constantTimeEqual(provided, expected)) {
+    return { ok: false, reason: "Unauthorized" };
+  }
+  return { ok: true };
+}
+
+async function handleAdminRequest(url, request, env) {
+  const auth = isAuthorizedAdmin(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ error: auth.reason }, auth.reason === "Unauthorized" ? 401 : 503);
+  }
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) not configured" }, 503);
+  }
+
+  if (url.pathname === "/_honeypot/stats") {
+    const totals = await env.DB.prepare(
+      `SELECT
+        COUNT(*) AS total_requests,
+        COUNT(DISTINCT ip) AS unique_ips,
+        COUNT(DISTINCT api_key) AS unique_keys,
+        SUM(CASE WHEN path LIKE '%chat/completions%' OR path LIKE '%/responses%' THEN 1 ELSE 0 END) AS ai_prompt_requests
+      FROM requests`
+    ).first();
+
+    const { results: topCountries } = await env.DB.prepare(
+      `SELECT COALESCE(country, 'UNKNOWN') AS country, COUNT(*) AS count
+       FROM requests GROUP BY country ORDER BY count DESC LIMIT 15`
+    ).all();
+
+    const { results: topKeys } = await env.DB.prepare(
+      `SELECT COALESCE(api_key, '(none)') AS api_key, COUNT(*) AS count
+       FROM requests GROUP BY api_key ORDER BY count DESC LIMIT 15`
+    ).all();
+
+    const { results: topPaths } = await env.DB.prepare(
+      `SELECT path, COUNT(*) AS count
+       FROM requests GROUP BY path ORDER BY count DESC LIMIT 15`
+    ).all();
+
+    return jsonResponse({ totals, topCountries, topKeys, topPaths });
+  }
+
+  if (url.pathname === "/_honeypot/logs") {
+    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 100), 1), 1000);
+    const offset = Math.max(Number(url.searchParams.get("offset") || 0), 0);
+    const apiKeyFilter = url.searchParams.get("api_key");
+    const onlyChat = url.searchParams.get("only_chat") === "1";
+
+    const clauses = [];
+    const params = [];
+    if (apiKeyFilter) {
+      clauses.push("api_key = ?");
+      params.push(apiKeyFilter);
+    }
+    if (onlyChat) {
+      clauses.push("(path LIKE '%chat/completions%' OR path LIKE '%/responses%' OR path LIKE '%/completions%')");
+    }
+
+    const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const sql = `SELECT * FROM requests ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`;
+    params.push(limit, offset);
+
+    const { results } = await env.DB.prepare(sql).bind(...params).all();
+    return jsonResponse({ count: results.length, limit, offset, logs: results });
+  }
+
+  return jsonResponse({ error: "Not found" }, 404);
+}
+
+async function logRequestToD1(env, entry) {
+  if (!env.DB) return;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO requests (
+        id, created_at, method, path, ip, country, city, asn, as_org,
+        user_agent, api_key, model, is_stream, messages_preview, headers_json, body_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        entry.id,
+        entry.created_at,
+        entry.method,
+        entry.path,
+        entry.ip,
+        entry.country,
+        entry.city,
+        entry.asn,
+        entry.as_org,
+        entry.user_agent,
+        entry.api_key,
+        entry.model,
+        entry.is_stream ? 1 : 0,
+        entry.messages_preview,
+        entry.headers_json,
+        entry.body_text
+      )
+      .run();
+  } catch (err) {
+    console.error("Failed to insert honeypot log into D1:", err);
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/_honeypot/")) {
+      return handleAdminRequest(url, request, env);
+    }
+
+    let bodyText = "";
+    if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS") {
+      try {
+        bodyText = (await request.text()).slice(0, MAX_BODY_CHARS);
+      } catch {
+        bodyText = "";
+      }
+    }
+
+    const parsed = parseRequestBody(bodyText);
+    const headersObj = normalizeHeaders(request.headers);
+    const cf = request.cf || {};
+
+    const entry = {
+      id: crypto.randomUUID(),
+      created_at: new Date().toISOString(),
+      method: request.method,
+      path: url.pathname + url.search,
+      ip: headersObj["cf-connecting-ip"] || headersObj["x-forwarded-for"] || null,
+      country: cf.country || null,
+      city: cf.city || null,
+      asn: typeof cf.asn === "number" ? cf.asn : null,
+      as_org: cf.asOrganization || null,
+      user_agent: headersObj["user-agent"] || null,
+      api_key: extractAuthKey(request.headers),
+      model: parsed.model,
+      is_stream: parsed.isStream,
+      messages_preview: parsed.messagesPreview,
+      headers_json: JSON.stringify(headersObj),
+      body_text: bodyText || null,
+    };
+
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(logRequestToD1(env, entry));
+    } else {
+      await logRequestToD1(env, entry);
+    }
+
+    const mode = env.RESPONSE_MODE || "plausible";
+    const result = routeOpenAIRequest(request.method, url.pathname, parsed, mode);
+
+    return new Response(result.body, {
+      status: result.status,
+      headers: result.headers,
+    });
+  },
+};

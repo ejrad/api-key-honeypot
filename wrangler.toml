@@ -1,0 +1,13 @@
+name = "openai-api-honeypot"
+main = "src/worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+RESPONSE_MODE = "plausible"
+
+# Create D1 database with: npx wrangler d1 create honeypot-logs
+# Then replace database_id below with the ID printed by wrangler.
+[[d1_databases]]
+binding = "DB"
+database_name = "honeypot-logs"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
