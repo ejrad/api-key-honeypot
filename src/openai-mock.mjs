@@ -476,21 +476,24 @@ export function routeOpenAIRequest(
         message: "OpenAI API compatible gateway",
         status: "ok",
       }),
+      responseText: "ok",
     };
   }
 
   if (!isPlausibleApiKey(apiKey, allowedKeys)) {
+    const msg = `Incorrect API key provided: ${apiKey || "(empty)"}. You can find your API key at https://platform.openai.com/account/api-keys.`;
     return {
       status: 401,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify({
         error: {
-          message: `Incorrect API key provided: ${apiKey || "(empty)"}. You can find your API key at https://platform.openai.com/account/api-keys.`,
+          message: msg,
           type: "invalid_request_error",
           param: null,
           code: "invalid_api_key",
         },
       }),
+      responseText: msg,
     };
   }
 
@@ -502,17 +505,19 @@ export function routeOpenAIRequest(
     parsedBody?.model &&
     !isKnownModel(parsedBody.model, normalized)
   ) {
+    const msg = `The model \`${parsedBody.model}\` does not exist or you do not have access to it.`;
     return {
       status: 404,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify({
         error: {
-          message: `The model \`${parsedBody.model}\` does not exist or you do not have access to it.`,
+          message: msg,
           type: "invalid_request_error",
           param: null,
           code: "model_not_found",
         },
       }),
+      responseText: msg,
     };
   }
 
@@ -521,6 +526,7 @@ export function routeOpenAIRequest(
       status: 200,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify(buildModelsResponse()),
+      responseText: "[models list]",
     };
   }
 
@@ -532,6 +538,7 @@ export function routeOpenAIRequest(
       status: 200,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify(buildBillingResponse(normalized)),
+      responseText: "[billing]",
     };
   }
 
@@ -547,28 +554,35 @@ export function routeOpenAIRequest(
           "cache-control": "no-cache",
         }),
         body: buildChatCompletionStream(parsedBody.json, mode),
+        responseText: pickReplyText(parsedBody.json, mode),
       };
     }
+    const payload = buildChatCompletionResponse(parsedBody.json, mode);
     return {
       status: 200,
       headers: buildOpenAIHeaders(),
-      body: JSON.stringify(buildChatCompletionResponse(parsedBody.json, mode)),
+      body: JSON.stringify(payload),
+      responseText: payload.choices[0].message.content,
     };
   }
 
   if (method === "POST" && (normalized === "/v1/completions" || normalized === "/completions")) {
+    const payload = buildCompletionsResponse(parsedBody.json, mode);
     return {
       status: 200,
       headers: buildOpenAIHeaders(),
-      body: JSON.stringify(buildCompletionsResponse(parsedBody.json, mode)),
+      body: JSON.stringify(payload),
+      responseText: payload.choices[0].text,
     };
   }
 
   if (method === "POST" && (normalized === "/v1/responses" || normalized === "/responses")) {
+    const payload = buildResponsesApiResponse(parsedBody.json, mode);
     return {
       status: 200,
       headers: buildOpenAIHeaders(),
-      body: JSON.stringify(buildResponsesApiResponse(parsedBody.json, mode)),
+      body: JSON.stringify(payload),
+      responseText: payload.output[0].content[0].text,
     };
   }
 
@@ -577,19 +591,22 @@ export function routeOpenAIRequest(
       status: 200,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify(buildEmbeddingsResponse(parsedBody.json)),
+      responseText: "[embeddings]",
     };
   }
 
+  const invalidMsg = `Invalid URL (${method} ${pathname})`;
   return {
     status: 404,
     headers: buildOpenAIHeaders(),
     body: JSON.stringify({
       error: {
-        message: `Invalid URL (${method} ${pathname})`,
+        message: invalidMsg,
         type: "invalid_request_error",
         param: null,
         code: null,
       },
     }),
+    responseText: invalidMsg,
   };
 }

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS requests (
   is_stream INTEGER DEFAULT 0,
   messages_preview TEXT,
   response_status INTEGER,
+  response_text TEXT,
   response_preview TEXT,
   headers_json TEXT,
   body_text TEXT

@@ -96,8 +96,8 @@ async function logRequestToD1(env, entry) {
       `INSERT INTO requests (
         id, created_at, method, path, ip, country, city, asn, as_org,
         user_agent, api_key, model, is_stream, messages_preview,
-        response_status, response_preview, headers_json, body_text
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        response_status, response_text, response_preview, headers_json, body_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         entry.id,
@@ -115,6 +115,7 @@ async function logRequestToD1(env, entry) {
         entry.is_stream ? 1 : 0,
         entry.messages_preview,
         entry.response_status,
+        entry.response_text,
         entry.response_preview,
         entry.headers_json,
         entry.body_text
@@ -176,6 +177,7 @@ export default {
     });
 
     entry.response_status = result.status;
+    entry.response_text = result.responseText || null;
     entry.response_preview =
       typeof result.body === "string" ? result.body.slice(0, 2000) : "[SSE stream]";
 

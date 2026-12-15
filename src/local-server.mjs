@@ -134,6 +134,7 @@ export function createHoneypotServer({
       apiKey: entry.api_key,
     });
     entry.response_status = result.status;
+    entry.response_text = result.responseText || null;
     entry.response_preview =
       typeof result.body === "string" ? result.body.slice(0, 2000) : "[SSE stream]";
 

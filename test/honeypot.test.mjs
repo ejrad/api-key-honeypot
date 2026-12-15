@@ -48,6 +48,7 @@ test("GET /v1/models returns OpenAI-compatible model list and logs request", asy
     assert.equal(logged.api_key, "sk-proj-bait12345");
     assert.equal(logged.path, "/v1/models");
     assert.equal(logged.response_status, 200);
+    assert.equal(logged.response_text, "[models list]");
     assert.match(logged.response_preview, /gpt-4o/);
   } finally {
     await srv.close();
@@ -101,7 +102,15 @@ test("POST /v1/chat/completions (non-streaming & streaming) logs full conversati
       .map((l) => JSON.parse(l));
     assert.equal(logs.length, 2);
     assert.match(logs[0].messages_preview, /autonomous pentest agent/);
+    assert.equal(
+      logs[0].response_text,
+      "Understood. Please provide the next target details or parameters to continue."
+    );
     assert.equal(logs[1].is_stream, 1);
+    assert.equal(
+      logs[1].response_text,
+      "Understood. Please provide the next target details or parameters to continue."
+    );
 
     const summary = summarizeLogs(logs);
     assert.equal(summary.totalRequests, 2);
