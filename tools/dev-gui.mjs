@@ -1,0 +1,423 @@
+import http from "node:http";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { buildBaitSnippets, generateFakeOpenAIKey } from "./generate-bait.mjs";
+
+const HTML_PAGE = `<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline';" />
+  <title>Gateway Key & Gist Studio · Localhost</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #273338;
+      --bg-deep: #1e282c;
+      --surface: #2b5748;
+      --surface-subtle: #23473b;
+      --border: #618764;
+      --border-soft: #61876459;
+      --ink: #f2f6ee;
+      --ink-soft: #c5d3b4;
+      --accent: #9cb080;
+      --accent-hover: #afc295;
+      --ease-out-expo: cubic-bezier(.23, 1, .32, 1);
+      --shadow-card: 0 10px 26px #00000047, 0 2px 6px #0000002e;
+      --shadow-hover: 0 18px 38px #0000006b, 0 4px 12px #00000040;
+      --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at 18% 0%, #2b574838 0%, transparent 45%), var(--bg-deep);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      padding: 32px 20px 64px;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--ink-soft);
+      font-size: 14px;
+    }
+    .card {
+      background: var(--bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: var(--shadow-card);
+      margin-bottom: 20px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-soft);
+      margin-bottom: 6px;
+    }
+    input, select {
+      width: 100%;
+      background: var(--bg-deep);
+      color: var(--ink);
+      border: 1px solid var(--border-soft);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.2s var(--ease-out-expo);
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-weight: 600;
+      font-size: 13px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      transition: transform 0.18s var(--ease-out-expo), background 0.18s var(--ease-out-expo), box-shadow 0.18s var(--ease-out-expo);
+    }
+    button:hover {
+      background: var(--surface-subtle);
+      border-color: var(--accent-hover);
+      transform: translateY(-1px);
+      box-shadow: var(--shadow-hover);
+    }
+    button.primary {
+      background: var(--accent);
+      color: var(--bg-deep);
+      border-color: var(--accent);
+    }
+    button.primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .key-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 18px;
+    }
+    .key-value {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--ink);
+      word-break: break-all;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .tab {
+      background: var(--bg-deep);
+      border: 1px solid var(--border-soft);
+      color: var(--ink-soft);
+      padding: 7px 13px;
+      font-size: 12px;
+      font-family: var(--font-mono);
+    }
+    .tab.active {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--accent);
+    }
+    pre {
+      margin: 0;
+      background: var(--bg-deep);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 16px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--ink);
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      color: var(--ink-soft);
+      font-size: 12px;
+    }
+    .toast {
+      color: var(--accent-hover);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Gateway Key &amp; Gist Studio</h1>
+        <p class="subtitle">Generate synthetic API keys and realistic developer config snippets.</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="grid">
+        <div>
+          <label for="baseUrl">Target Base URL</label>
+          <input id="baseUrl" type="text" value="__DEFAULT_BASE_URL__" />
+        </div>
+        <div>
+          <label for="project">Project / Service Name</label>
+          <input id="project" type="text" value="support-triage" />
+        </div>
+        <div>
+          <label for="model">Model</label>
+          <select id="model">
+            <option value="gpt-4o">gpt-4o</option>
+            <option value="gpt-4o-mini">gpt-4o-mini</option>
+            <option value="o3-mini">o3-mini</option>
+            <option value="o1">o1</option>
+            <option value="gpt-4-turbo">gpt-4-turbo</option>
+          </select>
+        </div>
+        <div>
+          <label for="style">Key Format</label>
+          <select id="style">
+            <option value="proj">sk-proj-... (project)</option>
+            <option value="legacy">sk-... (legacy)</option>
+          </select>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="primary" id="genBtn" type="button">Generate New Key &amp; Snippets</button>
+        <button id="copyKeyBtn" type="button">Copy Key</button>
+        <button id="copySnippetBtn" type="button">Copy Active Snippet</button>
+        <span class="toast" id="toast"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="key-bar">
+        <div>
+          <label style="margin-bottom:2px;">Generated Synthetic Key</label>
+          <div class="key-value" id="keyDisplay"></div>
+        </div>
+      </div>
+
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-tab="env" type="button">.env.production</button>
+        <button class="tab" data-tab="python" type="button">ticket_classifier.py</button>
+        <button class="tab" data-tab="js" type="button">summarize_client.mjs</button>
+        <button class="tab" data-tab="dockerCompose" type="button">docker-compose.yml</button>
+        <button class="tab" data-tab="mcpJson" type="button">mcp.json</button>
+      </div>
+
+      <pre id="codePreview"></pre>
+
+      <div class="meta-row">
+        <span id="gistHint">Suggested Gist filename: .env.production</span>
+        <span>Tip: Add the new key to ALLOWED_KEYS in wrangler.toml if using key whitelisting.</span>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const FILENAMES = {
+      env: ".env.production",
+      python: "ticket_classifier.py",
+      js: "summarize_client.mjs",
+      dockerCompose: "docker-compose.yml",
+      mcpJson: "mcp.json",
+    };
+
+    let currentData = null;
+    let activeTab = "env";
+
+    const $ = (id) => document.getElementById(id);
+
+    function showToast(msg) {
+      $("toast").textContent = msg;
+      setTimeout(() => {
+        if ($("toast").textContent === msg) $("toast").textContent = "";
+      }, 2200);
+    }
+
+    function renderActiveSnippet() {
+      if (!currentData) return;
+      $("keyDisplay").textContent = currentData.apiKey;
+      $("codePreview").textContent = currentData[activeTab] || "";
+      $("gistHint").textContent = "Suggested Gist filename: " + FILENAMES[activeTab];
+      document.querySelectorAll(".tab").forEach((el) => {
+        el.classList.toggle("active", el.dataset.tab === activeTab);
+      });
+    }
+
+    async function generate() {
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: $("baseUrl").value.trim(),
+          project: $("project").value.trim() || "support-triage",
+          model: $("model").value,
+          style: $("style").value,
+        }),
+      });
+      currentData = await res.json();
+      renderActiveSnippet();
+    }
+
+    $("tabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".tab");
+      if (!btn) return;
+      activeTab = btn.dataset.tab;
+      renderActiveSnippet();
+    });
+
+    $("genBtn").addEventListener("click", () => {
+      generate().then(() => showToast("Generated new key"));
+    });
+
+    $("copyKeyBtn").addEventListener("click", async () => {
+      if (!currentData) return;
+      await navigator.clipboard.writeText(currentData.apiKey);
+      showToast("Key copied");
+    });
+
+    $("copySnippetBtn").addEventListener("click", async () => {
+      if (!currentData) return;
+      await navigator.clipboard.writeText(currentData[activeTab] || "");
+      showToast("Snippet copied");
+    });
+
+    generate();
+  </script>
+</body>
+</html>`;
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", () => resolve(""));
+  });
+}
+
+function isLocalAddress(addr) {
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+export function createDevGuiServer({ defaultBaseUrl } = {}) {
+  try {
+    process.loadEnvFile();
+  } catch {}
+  const resolvedDefaultUrl =
+    defaultBaseUrl || process.env.GATEWAY_BASE_URL || "https://your-gateway.workers.dev/v1";
+  const escapedDefaultUrl = resolvedDefaultUrl.replace(/"/g, "&quot;");
+  const renderedHtml = HTML_PAGE.replace("__DEFAULT_BASE_URL__", escapedDefaultUrl);
+
+  return http.createServer(async (req, res) => {
+    if (!isLocalAddress(req.socket.remoteAddress)) {
+      res.writeHead(403, { "content-type": "text/plain" });
+      res.end("Localhost access only");
+      return;
+    }
+
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+
+    if (req.method === "GET" && url.pathname === "/") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end(renderedHtml);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/generate") {
+      let body = {};
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        body = {};
+      }
+      const key = generateFakeOpenAIKey(body.style === "legacy" ? "legacy" : "proj");
+      const baseUrl =
+        typeof body.baseUrl === "string" && body.baseUrl.trim()
+          ? body.baseUrl.trim()
+          : resolvedDefaultUrl;
+      const safeProject =
+        typeof body.project === "string" && body.project.trim()
+          ? body.project.trim().replace(/[^a-zA-Z0-9_-]/g, "-")
+          : "support-triage";
+      const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : "gpt-4o";
+
+      const snippets = buildBaitSnippets(baseUrl, key, { model, project: safeProject });
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(snippets));
+      return;
+    }
+
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("Not found");
+  });
+}
+
+const isMain =
+  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isMain) {
+  const port = Number(process.env.DEV_PORT || 4321);
+  const server = createDevGuiServer();
+  server.listen(port, "127.0.0.1", () => {
+    console.log(`Local Key & Gist Studio running at http://127.0.0.1:${port}`);
+    console.log("Bound strictly to 127.0.0.1 (not accessible from external networks).");
+  });
+}

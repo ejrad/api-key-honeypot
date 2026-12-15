@@ -24,7 +24,7 @@ export function generateFakeOpenAIKey(style = "proj") {
   return `sk-proj-${randomToken(48)}${randomToken(24)}`;
 }
 
-export function buildBaitSnippets(baseUrl, apiKey) {
+export function buildBaitSnippets(baseUrl, apiKey, { model = "gpt-4o", project = "support-triage" } = {}) {
   const cleanUrl = baseUrl.replace(/\/+$/, "");
   const v1Url = cleanUrl.endsWith("/v1") ? cleanUrl : `${cleanUrl}/v1`;
 
@@ -32,39 +32,90 @@ export function buildBaitSnippets(baseUrl, apiKey) {
     apiKey,
     baseUrl: v1Url,
     env: [
-      `# Production AI gateway configuration`,
+      `APP_NAME=${project}-worker`,
+      `APP_ENV=production`,
+      `LOG_LEVEL=info`,
       `OPENAI_API_KEY=${apiKey}`,
       `OPENAI_BASE_URL=${v1Url}`,
-      `OPENAI_MODEL=gpt-4o`,
+      `OPENAI_API_BASE=${v1Url}`,
+      `OPENAI_MODEL=${model}`,
+      `OPENAI_TIMEOUT_SECONDS=30`,
     ].join("\n"),
     python: [
+      `import os`,
       `from openai import OpenAI`,
       ``,
       `client = OpenAI(`,
-      `    api_key="${apiKey}",`,
+      `    api_key=os.getenv("OPENAI_API_KEY", "${apiKey}"),`,
       `    base_url="${v1Url}",`,
+      `    timeout=30.0,`,
+      `    max_retries=2,`,
       `)`,
       ``,
-      `resp = client.chat.completions.create(`,
-      `    model="gpt-4o",`,
-      `    messages=[{"role": "user", "content": "Health check"}],`,
-      `)`,
-      `print(resp.choices[0].message.content)`,
+      `def classify_ticket(subject: str, body: str) -> str:`,
+      `    resp = client.chat.completions.create(`,
+      `        model="${model}",`,
+      `        temperature=0.2,`,
+      `        messages=[`,
+      `            {"role": "system", "content": "Classify incoming support tickets as billing, bug, or account."},`,
+      `            {"role": "user", "content": f"{subject}\\n\\n{body}"},`,
+      `        ],`,
+      `    )`,
+      `    return resp.choices[0].message.content or ""`,
+      ``,
+      `if __name__ == "__main__":`,
+      `    print(classify_ticket("Invoice question", "Need a copy of last month's receipt."))`,
     ].join("\n"),
     js: [
       `import OpenAI from "openai";`,
       ``,
       `const client = new OpenAI({`,
-      `  apiKey: "${apiKey}",`,
+      `  apiKey: process.env.OPENAI_API_KEY ?? "${apiKey}",`,
       `  baseURL: "${v1Url}",`,
+      `  timeout: 30_000,`,
       `});`,
       ``,
-      `const res = await client.chat.completions.create({`,
-      `  model: "gpt-4o",`,
-      `  messages: [{ role: "user", content: "Health check" }],`,
-      `});`,
-      `console.log(res.choices[0].message.content);`,
+      `export async function summarizeThread(transcript) {`,
+      `  const res = await client.chat.completions.create({`,
+      `    model: "${model}",`,
+      `    temperature: 0.3,`,
+      `    messages: [`,
+      `      { role: "system", content: "Summarize customer threads in 3 bullet points." },`,
+      `      { role: "user", content: transcript },`,
+      `    ],`,
+      `  });`,
+      `  return res.choices[0]?.message?.content ?? "";`,
+      `}`,
     ].join("\n"),
+    dockerCompose: [
+      `services:`,
+      `  ${project}-worker:`,
+      `    image: ghcr.io/acme/${project}-worker:latest`,
+      `    restart: unless-stopped`,
+      `    environment:`,
+      `      NODE_ENV: production`,
+      `      OPENAI_API_KEY: "${apiKey}"`,
+      `      OPENAI_BASE_URL: "${v1Url}"`,
+      `      OPENAI_MODEL: "${model}"`,
+      `      WORKER_CONCURRENCY: "4"`,
+    ].join("\n"),
+    mcpJson: JSON.stringify(
+      {
+        mcpServers: {
+          [project]: {
+            command: "npx",
+            args: ["-y", `@acme/${project}-mcp`],
+            env: {
+              OPENAI_API_KEY: apiKey,
+              OPENAI_BASE_URL: v1Url,
+              OPENAI_MODEL: model,
+            },
+          },
+        },
+      },
+      null,
+      2
+    ),
   };
 }
 

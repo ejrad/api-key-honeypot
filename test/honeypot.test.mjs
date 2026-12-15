@@ -7,6 +7,7 @@ import { createHoneypotServer } from "../src/local-server.mjs";
 import { buildBaitSnippets, generateFakeOpenAIKey } from "../tools/generate-bait.mjs";
 import { summarizeLogs } from "../tools/analyze-logs.mjs";
 import { filterInputRows, filterInterestingRows } from "../tools/export-interesting.mjs";
+import { createDevGuiServer } from "../tools/dev-gui.mjs";
 
 function startTestServer(adminToken = "test-secret-token", extraOpts = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "honeypot-test-"));
@@ -156,7 +157,7 @@ test("generate-bait produces valid-looking keys and base_url snippets", () => {
 test("Smart challenge solver passes real scanner liveness & negative checks", async () => {
   const srv = await startTestServer("test-secret-token", { rateLimitMax: 100 });
   try {
-    const validKey = "sk-proj-F1EHWoK5Lq8cqQBcj2O21HqmhNkV30ym5dI7kKto9vk66z43ZoOlabHFOMfb2HtDrrCykdAM";
+    const validKey = "sk-proj-testkey1234567890abcdefghijklmnopqrstuvwxyz1234567890abcd";
     const ask = async (content, model = "gpt-4o", apiKey = validKey) => {
       const res = await fetch(`${srv.baseUrl}/v1/chat/completions`, {
         method: "POST",
@@ -324,4 +325,39 @@ test("filterInterestingRows drops scanner noise and keeps real conversations", (
     allInputs.map((r) => r.id),
     ["2", "3"]
   );
+});
+
+test("dev-gui serves localhost HTML and generates realistic snippets", async () => {
+  const server = createDevGuiServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const addr = server.address();
+    assert.equal(addr.address, "127.0.0.1");
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    const pageRes = await fetch(base);
+    assert.equal(pageRes.status, 200);
+    const html = await pageRes.text();
+    assert.match(html, /#273338/);
+    assert.match(html, /Gateway Key/);
+
+    const genRes = await fetch(`${base}/api/generate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: "https://example-gateway.workers.dev/v1",
+        project: "billing-sync",
+        model: "gpt-4o",
+        style: "proj",
+      }),
+    });
+    assert.equal(genRes.status, 200);
+    const data = await genRes.json();
+    assert.match(data.apiKey, /^sk-proj-/);
+    assert.match(data.env, /APP_NAME=billing-sync-worker/);
+    assert.match(data.dockerCompose, /billing-sync-worker:/);
+    assert.match(data.mcpJson, /mcpServers/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
