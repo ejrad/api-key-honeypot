@@ -8,7 +8,8 @@
     "test": "node --test test/*.test.mjs",
     "bait": "node tools/generate-bait.mjs",
     "analyze": "node tools/analyze-logs.mjs",
-    "export": "node tools/export-interesting.mjs"
+    "export": "node tools/export-interesting.mjs",
+    "export:inputs": "node tools/export-interesting.mjs --mode inputs --output input-logs.json"
   },
   "engines": {
     "node": ">=20.0.0"

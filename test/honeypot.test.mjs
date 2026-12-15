@@ -6,7 +6,7 @@ import path from "node:path";
 import { createHoneypotServer } from "../src/local-server.mjs";
 import { buildBaitSnippets, generateFakeOpenAIKey } from "../tools/generate-bait.mjs";
 import { summarizeLogs } from "../tools/analyze-logs.mjs";
-import { filterInterestingRows } from "../tools/export-interesting.mjs";
+import { filterInputRows, filterInterestingRows } from "../tools/export-interesting.mjs";
 
 function startTestServer(adminToken = "test-secret-token", extraOpts = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "honeypot-test-"));
@@ -287,4 +287,11 @@ test("filterInterestingRows drops scanner noise and keeps real conversations", (
   assert.equal(kept.length, 1);
   assert.equal(kept[0].id, "3");
   assert.equal(kept[0].messages.length, 2);
+
+  const allInputs = filterInputRows(sample);
+  assert.equal(allInputs.length, 2);
+  assert.deepEqual(
+    allInputs.map((r) => r.id),
+    ["2", "3"]
+  );
 });

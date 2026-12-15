@@ -8,4 +8,5 @@ logs/
 logs-export.json
 logs-export.sql
 interesting-logs.json
+input-logs.json
 logs-export*.json

@@ -59,6 +59,47 @@ export function isInterestingRow(row) {
   return lastUser.length >= 25 || userTexts.some((t) => t.length >= 25);
 }
 
+export function hasUsefulInput(row) {
+  if (!row || !row.body_text) return false;
+  if (row.response_status === 401 || row.response_status === 429) return false;
+
+  const messages = extractMessages(row);
+  if (!messages.length) {
+    try {
+      const body = JSON.parse(row.body_text);
+      return Boolean(body.prompt || body.input);
+    } catch {
+      return false;
+    }
+  }
+
+  const userTexts = messages
+    .filter((m) => m.role === "user")
+    .map((m) => m.content.trim())
+    .filter(Boolean);
+  if (userTexts.length === 1 && /^hello\s+\d+$/i.test(userTexts[0])) return false;
+
+  return true;
+}
+
+export function filterInputRows(rows) {
+  return rows.filter(hasUsefulInput).map((row) => ({
+    id: row.id,
+    created_at: row.created_at,
+    ip: row.ip,
+    country: row.country,
+    city: row.city,
+    as_org: row.as_org,
+    user_agent: row.user_agent,
+    api_key: row.api_key,
+    model: row.model,
+    path: row.path,
+    response_status: row.response_status,
+    response_text: row.response_text,
+    messages: extractMessages(row),
+  }));
+}
+
 export function filterInterestingRows(rows) {
   return rows.filter(isInterestingRow).map((row) => ({
     id: row.id,
@@ -83,12 +124,14 @@ function parseArgs(argv) {
     output: "interesting-logs.json",
     db: "honeypot-logs",
     limit: 5000,
+    mode: "interesting",
   };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--input" && argv[i + 1]) args.input = argv[++i];
     else if (argv[i] === "--output" && argv[i + 1]) args.output = argv[++i];
     else if (argv[i] === "--db" && argv[i + 1]) args.db = argv[++i];
     else if (argv[i] === "--limit" && argv[i + 1]) args.limit = Number(argv[++i]);
+    else if (argv[i] === "--mode" && argv[i + 1]) args.mode = argv[++i];
   }
   return args;
 }
@@ -119,9 +162,10 @@ const isMain =
 if (isMain) {
   const args = parseArgs(process.argv.slice(2));
   const rows = args.input ? loadRowsFromFile(args.input) : loadRowsFromD1(args.db, args.limit);
-  const interesting = filterInterestingRows(rows);
+  const filtered =
+    args.mode === "inputs" ? filterInputRows(rows) : filterInterestingRows(rows);
 
-  fs.writeFileSync(args.output, JSON.stringify(interesting, null, 2), "utf8");
-  console.log(`Scanned ${rows.length} rows -> kept ${interesting.length} interesting rows.`);
+  fs.writeFileSync(args.output, JSON.stringify(filtered, null, 2), "utf8");
+  console.log(`Scanned ${rows.length} rows -> kept ${filtered.length} rows (${args.mode}).`);
   console.log(`Saved to ${args.output}`);
 }
