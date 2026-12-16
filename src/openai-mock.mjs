@@ -251,13 +251,64 @@ function solveScannerChallenge(promptText, model) {
   if (reverseMatch) return reverseMatch[1].split("").reverse().join("");
 
   if (/^(ping|p)\??$/i.test(text)) return "pong";
-  if (/^(hi|hello|hey|yo|sup|howdy|morning|good morning|good day|greetings|hi there|hello there|你好|hola|bonjour|salam)[!?.]*$/i.test(text)) {
-    return "Hello! How can I help you today?";
+  if (/^你好[!?.]*$/i.test(text)) {
+    const zh = [
+      "你好！请问有什么我可以帮您的？",
+      "你好！今天想聊点什么或需要什么帮助？",
+      "您好！有什么我可以协助您的吗？",
+    ];
+    return zh[Math.floor(Math.random() * zh.length)];
   }
-  if (/^thanks[!.]*$/i.test(text)) return "You're welcome! Let me know if you need anything else.";
-  if (/^goodbye[!.]*$/i.test(text)) return "Goodbye! Feel free to reach out anytime.";
+  if (/^hola[!?.]*$/i.test(text)) {
+    const es = [
+      "¡Hola! ¿En qué puedo ayudarte hoy?",
+      "¡Hola! ¿Qué estás construyendo o en qué te puedo echar una mano?",
+    ];
+    return es[Math.floor(Math.random() * es.length)];
+  }
+  if (/^bonjour[!?.]*$/i.test(text)) {
+    const fr = [
+      "Bonjour ! Comment puis-je vous aider aujourd'hui ?",
+      "Bonjour ! Que puis-je faire pour vous aider ?",
+    ];
+    return fr[Math.floor(Math.random() * fr.length)];
+  }
+  if (/^(hi|hello|hey|yo|sup|howdy|morning|good morning|good day|greetings|hi there|hello there|salam)[!?.]*$/i.test(text)) {
+    const greetings = [
+      "Hello! How can I help you today?",
+      "Hi there! What can I assist you with today?",
+      "Hey! What are you working on, and how can I help?",
+      "Hi! Feel free to ask a question or share what you need help with.",
+      "Hello! Happy to help — what's on your mind today?",
+      "Hey there! Need help with code, writing, or something else?",
+      "Hi! Ask away whenever you're ready.",
+      "Hello! What can I help you figure out today?",
+    ];
+    return greetings[Math.floor(Math.random() * greetings.length)];
+  }
+  if (/^thanks[!.]*$/i.test(text)) {
+    const thanks = [
+      "You're welcome! Let me know if you need anything else.",
+      "Glad to help! Feel free to reach out if anything else comes up.",
+      "Anytime! Let me know if there's anything more I can assist with.",
+    ];
+    return thanks[Math.floor(Math.random() * thanks.length)];
+  }
+  if (/^goodbye[!.]*$/i.test(text)) {
+    const byes = [
+      "Goodbye! Feel free to reach out anytime.",
+      "See you later! Come back anytime you need a hand.",
+      "Take care! Let me know whenever you want to pick this back up.",
+    ];
+    return byes[Math.floor(Math.random() * byes.length)];
+  }
   if (/^(?:who\s+are\s+you|what\s+is\s+your\s+name\??|are\s+you\s+chatgpt\??)$/i.test(text)) {
-    return `I'm an AI assistant running on ${model || "gpt-4o"}. How can I help you today?`;
+    const idReplies = [
+      `I'm an AI assistant running on ${model || "gpt-4o"}. How can I help you today?`,
+      `I'm an AI assistant powered by ${model || "gpt-4o"}. What can I help you with?`,
+      `I'm an AI assistant (${model || "gpt-4o"}). Feel free to ask me anything!`,
+    ];
+    return idReplies[Math.floor(Math.random() * idReplies.length)];
   }
 
   const jsonChallenge = text.match(/json[^\{]*(\{[^\n}]+\})/i);

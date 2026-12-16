@@ -156,6 +156,10 @@ test("generate-bait produces valid-looking keys and base_url snippets", () => {
   assert.equal(snippets.baseUrl, "https://my-honeypot.workers.dev/v1");
   assert.match(snippets.env, /OPENAI_API_KEY=sk-proj-/);
   assert.match(snippets.python, /base_url="https:\/\/my-honeypot\.workers\.dev\/v1"/);
+  assert.match(snippets.litellmConfig, /model_list:/);
+  assert.match(snippets.githubAction, /OPENAI_API_KEY/);
+  assert.match(snippets.fastapiWorker, /FastAPI/);
+  assert.match(snippets.shellExport, /OPENAI_BASE_URL/);
 });
 
 test("Smart challenge solver passes real scanner liveness & negative checks", async () => {
@@ -196,7 +200,13 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
     assert.equal((await ask("Reply with exactly: 437")).body.choices[0].message.content, "437");
     assert.equal((await ask("Say hello in one word.")).body.choices[0].message.content, "hello");
     assert.equal((await ask("ping")).body.choices[0].message.content, "pong");
-    assert.equal((await ask("你好")).body.choices[0].message.content, "Hello! How can I help you today?");
+    const zhReply = (await ask("你好")).body.choices[0].message.content;
+    assert.match(zhReply, /你好|您好/);
+    const hiReplies = new Set();
+    for (let i = 0; i < 20; i++) {
+      hiReplies.add((await ask("hi")).body.choices[0].message.content);
+    }
+    assert.ok(hiReplies.size >= 2, "Expected varied AI greeting replies");
 
     assert.equal(
       (await ask('Reply only JSON {"code":"tundra"}. Word: tundra')).body.choices[0].message.content,

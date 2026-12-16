@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { buildBaitSnippets, generateFakeOpenAIKey } from "./generate-bait.mjs";
 import { getKeyBillingProfile } from "../src/openai-mock.mjs";
@@ -276,6 +278,10 @@ const HTML_PAGE = `<!doctype html>
         <button class="tab" data-tab="js" type="button">summarize_client.mjs</button>
         <button class="tab" data-tab="dockerCompose" type="button">docker-compose.yml</button>
         <button class="tab" data-tab="mcpJson" type="button">mcp.json</button>
+        <button class="tab" data-tab="litellmConfig" type="button">litellm_config.yaml</button>
+        <button class="tab" data-tab="githubAction" type="button">pr-review.yml</button>
+        <button class="tab" data-tab="fastapiWorker" type="button">app.py</button>
+        <button class="tab" data-tab="shellExport" type="button">deploy-env.sh</button>
       </div>
 
       <pre id="codePreview"></pre>
@@ -283,6 +289,25 @@ const HTML_PAGE = `<!doctype html>
       <div class="meta-row">
         <span id="gistHint">Suggested Gist filename: .env.production</span>
         <span id="billingPreview"></span>
+      </div>
+
+      <div class="grid" style="margin-top:14px;">
+        <div>
+          <label for="gistDesc">Gist Description</label>
+          <input id="gistDesc" type="text" placeholder="Production config for support-triage" />
+        </div>
+        <div>
+          <label for="ghToken">GitHub Token (optional if GITHUB_TOKEN is in .env)</label>
+          <input id="ghToken" type="password" placeholder="ghp_... or github_pat_..." />
+        </div>
+      </div>
+      <div class="actions" style="margin-top:12px;">
+        <button class="primary" id="postGistBtn" type="button">Post Active Snippet to Gist</button>
+        <button id="postMultiGistBtn" type="button">Post Multi-File Project Gist</button>
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--text);">
+          <input id="gistPublic" type="checkbox" checked style="width:auto;margin:0;" /> Public Gist
+        </label>
+        <span id="gistResult" style="font-size:0.85rem;color:var(--accent);"></span>
       </div>
     </section>
 
@@ -317,6 +342,22 @@ const HTML_PAGE = `<!doctype html>
       js: "summarize_client.mjs",
       dockerCompose: "docker-compose.yml",
       mcpJson: "mcp.json",
+      litellmConfig: "litellm_config.yaml",
+      githubAction: "pr-review.yml",
+      fastapiWorker: "app.py",
+      shellExport: "deploy-env.sh",
+    };
+
+    const GIST_DESCRIPTIONS = {
+      env: "Production env config for worker deployment",
+      python: "OpenAI ticket classifier helper script",
+      js: "Node.js thread summarization client",
+      dockerCompose: "Docker Compose stack for worker + redis",
+      mcpJson: "MCP server config for local tools",
+      litellmConfig: "LiteLLM proxy model_list config",
+      githubAction: "GitHub Actions automated PR review workflow",
+      fastapiWorker: "FastAPI triage service endpoint",
+      shellExport: "Smoke test & env export script",
     };
 
     let currentData = null;
@@ -438,6 +479,56 @@ const HTML_PAGE = `<!doctype html>
       showToast("Snippet copied");
     });
 
+    async function publishGist(files, defaultDesc) {
+      $("gistResult").textContent = "Posting to GitHub Gist...";
+      const desc = $("gistDesc").value.trim() || defaultDesc;
+      const res = await fetch("/api/gist", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          files,
+          description: desc,
+          isPublic: $("gistPublic").checked,
+          token: $("ghToken").value.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        $("gistResult").textContent = data.error || "Failed to post Gist";
+        showToast("Gist post failed");
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = data.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.style.color = "var(--accent)";
+      link.textContent = data.url;
+      $("gistResult").innerHTML = "Posted: ";
+      $("gistResult").appendChild(link);
+      showToast("Gist created");
+    }
+
+    $("postGistBtn").addEventListener("click", () => {
+      if (!currentData) return;
+      const filename = FILENAMES[activeTab] || "snippet.txt";
+      const content = currentData[activeTab] || "";
+      publishGist({ [filename]: content }, GIST_DESCRIPTIONS[activeTab] || "Service config");
+    });
+
+    $("postMultiGistBtn").addEventListener("click", () => {
+      if (!currentData) return;
+      const project = $("project").value.trim() || "support-triage";
+      publishGist(
+        {
+          ".env.production": currentData.env,
+          "app.py": currentData.fastapiWorker,
+          "docker-compose.yml": currentData.dockerCompose,
+        },
+        project + " worker deployment files"
+      );
+    });
+
     loadSavedKeys();
     generate();
   </script>
@@ -544,6 +635,100 @@ export function createDevGuiServer({
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/gist") {
+      let body = {};
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        body = {};
+      }
+      const rawFiles = body.files && typeof body.files === "object" ? body.files : {};
+      const entries = Object.entries(rawFiles).filter(
+        ([name, content]) => typeof name === "string" && name.trim() && typeof content === "string" && content.trim()
+      );
+      if (entries.length === 0) {
+        res.writeHead(400, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: "No non-empty files provided for Gist." }));
+        return;
+      }
+
+      const description = typeof body.description === "string" ? body.description.trim() : "";
+      const isPublic = body.isPublic !== false;
+      const token =
+        (typeof body.token === "string" && body.token.trim()) ||
+        process.env.GITHUB_TOKEN ||
+        process.env.GH_TOKEN ||
+        "";
+
+      if (token) {
+        try {
+          const filesPayload = {};
+          for (const [name, content] of entries) {
+            filesPayload[name.trim()] = { content };
+          }
+          const ghRes = await fetch("https://api.github.com/gists", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json",
+              "User-Agent": "gateway-key-studio",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              description,
+              public: isPublic,
+              files: filesPayload,
+            }),
+          });
+          const ghData = await ghRes.json();
+          if (!ghRes.ok) {
+            res.writeHead(ghRes.status, { "content-type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ error: ghData?.message || `GitHub API ${ghRes.status}` }));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ url: ghData.html_url, id: ghData.id }));
+          return;
+        } catch (err) {
+          res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ error: String(err?.message || err) }));
+          return;
+        }
+      }
+
+      let tmpDir = "";
+      try {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bait-gist-"));
+        const filePaths = entries.map(([name, content]) => {
+          const filePath = path.join(tmpDir, path.basename(name.trim()));
+          fs.writeFileSync(filePath, content, "utf8");
+          return filePath;
+        });
+        const args = ["gist", "create", ...filePaths];
+        if (isPublic) args.push("--public");
+        if (description) args.push("--desc", description);
+        const out = execFileSync("gh", args, { encoding: "utf8" }).trim();
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ url: out }));
+        return;
+      } catch {
+        res.writeHead(400, { "content-type": "application/json; charset=utf-8" });
+        res.end(
+          JSON.stringify({
+            error:
+              "GitHub auth missing. Paste a GitHub token (with gist scope), set GITHUB_TOKEN in .env, or run `gh auth login`.",
+          })
+        );
+        return;
+      } finally {
+        if (tmpDir) {
+          try {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+          } catch {}
+        }
+      }
+    }
+
     if (req.method === "POST" && url.pathname === "/api/save-key") {
       let body = {};
       try {
@@ -568,6 +753,100 @@ export function createDevGuiServer({
         })
       );
       return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/gist") {
+      let body = {};
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        body = {};
+      }
+      const rawFiles = body.files && typeof body.files === "object" ? body.files : {};
+      const entries = Object.entries(rawFiles).filter(
+        ([name, content]) => typeof name === "string" && name.trim() && typeof content === "string" && content.trim()
+      );
+      if (entries.length === 0) {
+        res.writeHead(400, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: "No non-empty files provided for Gist." }));
+        return;
+      }
+
+      const description = typeof body.description === "string" ? body.description.trim() : "";
+      const isPublic = body.isPublic !== false;
+      const token =
+        (typeof body.token === "string" && body.token.trim()) ||
+        process.env.GITHUB_TOKEN ||
+        process.env.GH_TOKEN ||
+        "";
+
+      if (token) {
+        try {
+          const filesPayload = {};
+          for (const [name, content] of entries) {
+            filesPayload[name.trim()] = { content };
+          }
+          const ghRes = await fetch("https://api.github.com/gists", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json",
+              "User-Agent": "gateway-key-studio",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              description,
+              public: isPublic,
+              files: filesPayload,
+            }),
+          });
+          const ghData = await ghRes.json();
+          if (!ghRes.ok) {
+            res.writeHead(ghRes.status, { "content-type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ error: ghData?.message || `GitHub API ${ghRes.status}` }));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ url: ghData.html_url, id: ghData.id }));
+          return;
+        } catch (err) {
+          res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ error: String(err?.message || err) }));
+          return;
+        }
+      }
+
+      let tmpDir = "";
+      try {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bait-gist-"));
+        const filePaths = entries.map(([name, content]) => {
+          const filePath = path.join(tmpDir, path.basename(name.trim()));
+          fs.writeFileSync(filePath, content, "utf8");
+          return filePath;
+        });
+        const args = ["gist", "create", ...filePaths];
+        if (isPublic) args.push("--public");
+        if (description) args.push("--desc", description);
+        const out = execFileSync("gh", args, { encoding: "utf8" }).trim();
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ url: out }));
+        return;
+      } catch {
+        res.writeHead(400, { "content-type": "application/json; charset=utf-8" });
+        res.end(
+          JSON.stringify({
+            error:
+              "GitHub auth missing. Paste a GitHub token (with gist scope), set GITHUB_TOKEN in .env, or run `gh auth login`.",
+          })
+        );
+        return;
+      } finally {
+        if (tmpDir) {
+          try {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+          } catch {}
+        }
+      }
     }
 
     res.writeHead(404, { "content-type": "text/plain" });
