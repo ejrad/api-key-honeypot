@@ -2,7 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { buildBaitSnippets, generateFakeOpenAIKey } from "./generate-bait.mjs";
 import { getKeyBillingProfile } from "../src/openai-mock.mjs";
@@ -199,16 +199,56 @@ const HTML_PAGE = `<!doctype html>
       font-size: 12px;
       min-height: 18px;
     }
+    .mode-bar {
+      display: inline-flex;
+      gap: 6px;
+      padding: 4px;
+      background: var(--bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      margin-bottom: 14px;
+    }
+    .mode-btn {
+      padding: 7px 14px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-soft);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .mode-btn.active {
+      background: var(--accent);
+      color: #161d1f;
+    }
+    .step-log {
+      margin-top: 14px;
+      background: var(--bg-deep);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: var(--ink-soft);
+      white-space: pre-wrap;
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
+    <div class="mode-bar" role="tablist" aria-label="Studio Mode">
+      <button class="mode-btn active" id="modeNormalBtn" data-mode="normal" type="button">Normal</button>
+      <button class="mode-btn" id="modeAutoBtn" data-mode="auto" type="button">Auto</button>
+    </div>
     <header>
       <div>
         <h1>Gateway Key &amp; Gist Studio</h1>
         <p class="subtitle">Generate synthetic API keys and realistic developer config snippets.</p>
       </div>
     </header>
+
+    <div id="normalView">
 
     <section class="card">
       <div class="grid">
@@ -340,6 +380,68 @@ const HTML_PAGE = `<!doctype html>
         <span>Run <code>npm run sync-secrets</code> in terminal to push <code>keys.json</code> to Cloudflare Secrets without copy-pasting.</span>
       </div>
     </section>
+    </div>
+
+    <div id="autoView" style="display:none;">
+      <section class="card">
+        <div class="grid">
+          <div>
+            <label for="autoPresetSelect">Seeded Preset (50)</label>
+            <select id="autoPresetSelect"></select>
+          </div>
+          <div>
+            <label for="autoProjectName">Project / Bot Name (editable)</label>
+            <input id="autoProjectName" type="text" placeholder="discord-mod-bot" />
+          </div>
+          <div>
+            <label for="autoGistDesc">Gist Title / Description</label>
+            <input id="autoGistDesc" type="text" placeholder="Discord automated moderation and toxicity filter" />
+          </div>
+          <div>
+            <label for="autoModel">Model</label>
+            <select id="autoModel">
+              <option value="gpt-4o">gpt-4o</option>
+              <option value="gpt-4o-mini">gpt-4o-mini</option>
+              <option value="o3-mini">o3-mini</option>
+              <option value="o1">o1</option>
+              <option value="gpt-4-turbo">gpt-4-turbo</option>
+            </select>
+          </div>
+          <div>
+            <label for="autoStyle">Key Format</label>
+            <select id="autoStyle">
+              <option value="proj">sk-proj-... (project)</option>
+              <option value="legacy">sk-... (legacy)</option>
+            </select>
+          </div>
+          <div>
+            <label for="autoLimitTier">Usage Limit ($)</label>
+            <select id="autoLimitTier">
+              <option value="auto">Auto (per-key hash)</option>
+              <option value="50">$50</option>
+              <option value="100">$100</option>
+              <option value="120">$120</option>
+              <option value="250">$250</option>
+              <option value="500">$500</option>
+              <option value="1000">$1,000</option>
+              <option value="2500">$2,500</option>
+            </select>
+          </div>
+          <div>
+            <label for="autoGhToken">GitHub PAT (asked on run if empty)</label>
+            <input id="autoGhToken" type="password" placeholder="ghp_... or github_pat_..." />
+          </div>
+        </div>
+        <div class="actions">
+          <button id="autoRandomBtn" type="button">Pick Random Preset</button>
+          <button class="primary" id="autoRunBtn" type="button">Generate, Sync &amp; Publish Public Gist</button>
+          <span class="toast" id="autoToast"></span>
+        </div>
+        <div class="meta-row">
+          <span id="autoResult" style="font-size:0.85rem;color:var(--accent);"></span>
+        </div>
+      </section>
+    </div>
   </div>
 
   <script>
@@ -413,6 +515,7 @@ const HTML_PAGE = `<!doctype html>
       const data = await res.json();
       $("allowedKeysOut").textContent = data.allowedKeys || "";
       $("secretJson").textContent = data.keyLimitsJson || "{}";
+      return data;
     }
 
     function getSelectedLimit() {
@@ -547,7 +650,256 @@ const HTML_PAGE = `<!doctype html>
       publishGist(files, project + " worker deployment files");
     });
 
-    loadSavedKeys();
+    const AUTO_PRESETS = [
+      { name: "discord-mod-bot", desc: "Discord automated moderation and toxicity filter bot" },
+      { name: "discord-llm-assistant", desc: "Discord server AI chat and thread Q&A bot" },
+      { name: "telegram-stock-bot", desc: "Telegram real-time stock & earnings alert bot" },
+      { name: "rug-check-bot", desc: "On-chain token rug-pull & contract risk scanner bot" },
+      { name: "support-ticket-helper", desc: "Automated customer support ticket triage helper" },
+      { name: "chat-agent-runtime", desc: "Multi-turn autonomous customer chat agent service" },
+      { name: "character-ai-roleplay", desc: "Persona-driven character AI chat & memory backend" },
+      { name: "crypto-whale-tracker", desc: "Wallet tracker & AI summary alerts for Telegram" },
+      { name: "solana-sniper-alerts", desc: "Solana DEX pool monitor & AI signal bot" },
+      { name: "github-pr-reviewer", desc: "Automated GitHub PR diff reviewer & summary bot" },
+      { name: "slack-standup-bot", desc: "Slack daily standup collector & digest summarizer" },
+      { name: "email-triage-worker", desc: "Inbound support email classifier & draft responder" },
+      { name: "youtube-transcript-ai", desc: "YouTube video transcript & chapter summarizer" },
+      { name: "pdf-invoice-parser", desc: "Automated PDF invoice OCR & JSON extractor" },
+      { name: "arxiv-paper-digest", desc: "Daily arXiv AI paper fetcher & TL;DR bot" },
+      { name: "ecommerce-review-ai", desc: "Product review sentiment & spam moderation worker" },
+      { name: "sql-copilot-proxy", desc: "Natural language to Postgres SQL query assistant" },
+      { name: "jira-sprint-planner", desc: "Jira backlog estimator & acceptance criteria writer" },
+      { name: "notion-kb-sync", desc: "Notion knowledge base embeddings & Q&A indexer" },
+      { name: "shopify-order-helper", desc: "Shopify merchant order lookup & refund assistant" },
+      { name: "discord-welcome-ai", desc: "Discord onboarding greeter & FAQ helper bot" },
+      { name: "telegram-news-radar", desc: "Telegram breaking news deduplicator & translator" },
+      { name: "reddit-sentiment-bot", desc: "Subreddit ticker sentiment scraper & AI digest" },
+      { name: "seo-meta-generator", desc: "Bulk product page SEO title & meta description worker" },
+      { name: "code-doc-updater", desc: "CI pipeline JSDoc & Python docstring generator" },
+      { name: "qa-bug-reproducer", desc: "Sentry crash report analyzer & repro step builder" },
+      { name: "twitch-chat-mod", desc: "Twitch live stream chat moderation & command bot" },
+      { name: "whatsapp-booking-bot", desc: "WhatsApp appointment scheduling & reminder agent" },
+      { name: "crm-lead-scorer", desc: "Inbound B2B lead enrichment & AI scoring worker" },
+      { name: "resume-screener-api", desc: "ATS resume parser & candidate summary generator" },
+      { name: "podcast-show-notes", desc: "Audio transcription to podcast show notes & timestamps" },
+      { name: "meeting-notes-bot", desc: "Zoom/Meet transcript action-item extractor" },
+      { name: "real-estate-matcher", desc: "MLS listing parser & buyer preference matcher" },
+      { name: "flight-deal-scanner", desc: "Airfare alert parser & Telegram deal broadcaster" },
+      { name: "social-post-scheduler", desc: "Multi-channel social copywriter & hashtag helper" },
+      { name: "translate-i18n-cli", desc: "Automated locale JSON translation pipeline" },
+      { name: "sec-filing-reader", desc: "10-K & 8-K SEC filing risk factor summarizer" },
+      { name: "pentest-report-helper", desc: "Vulnerability scan findings formatter & remediator" },
+      { name: "log-anomaly-watcher", desc: "CloudWatch & Nginx error log anomaly explainer" },
+      { name: "k8s-incident-copilot", desc: "Kubernetes pod crashloop diagnostics assistant" },
+      { name: "figma-copy-linter", desc: "UI microcopy consistency & tone checker" },
+      { name: "minecraft-npc-bridge", desc: "Minecraft server AI villager & quest dialogue bridge" },
+      { name: "roblox-npc-dialogue", desc: "Roblox game server dynamic NPC chat backend" },
+      { name: "fitness-meal-planner", desc: "Macro-balanced weekly meal & grocery list generator" },
+      { name: "flashcard-tutor-api", desc: "Spaced-repetition study deck & quiz generator" },
+      { name: "legal-clause-diff", desc: "NDA & SaaS contract redline comparison helper" },
+      { name: "patent-prior-art", desc: "Patent abstract keyword & similarity searcher" },
+      { name: "price-monitor-agent", desc: "Competitor SKU price tracker & alert summarizer" },
+      { name: "voice-ivr-router", desc: "Twilio voice call intent classifier & router" },
+      { name: "changelog-release-bot", desc: "Git tag commit log to user-facing release notes" }
+    ];
+
+    let hasEnvGithubToken = false;
+
+    function setMode(mode) {
+      const isAuto = mode === "auto";
+      $("modeNormalBtn").classList.toggle("active", !isAuto);
+      $("modeAutoBtn").classList.toggle("active", isAuto);
+      $("normalView").style.display = isAuto ? "none" : "block";
+      $("autoView").style.display = isAuto ? "block" : "none";
+    }
+
+    $("modeNormalBtn").addEventListener("click", () => setMode("normal"));
+    $("modeAutoBtn").addEventListener("click", () => setMode("auto"));
+
+    function populateAutoPresets() {
+      const sel = $("autoPresetSelect");
+      sel.innerHTML = "";
+      AUTO_PRESETS.forEach((p, idx) => {
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = (idx + 1) + ". " + p.name;
+        sel.appendChild(opt);
+      });
+      const customOpt = document.createElement("option");
+      customOpt.value = "custom";
+      customOpt.textContent = "Custom name...";
+      sel.appendChild(customOpt);
+    }
+
+    function applyAutoPreset(idxOrCustom) {
+      if (idxOrCustom === "custom") {
+        const customName = $("autoProjectName").value.trim() || "custom-ai-worker";
+        $("autoGistDesc").value = "Production OpenAI deployment & config for " + customName;
+        return;
+      }
+      const preset = AUTO_PRESETS[Number(idxOrCustom)] || AUTO_PRESETS[0];
+      $("autoProjectName").value = preset.name;
+      $("autoGistDesc").value = preset.desc;
+    }
+
+    $("autoPresetSelect").addEventListener("change", () => {
+      applyAutoPreset($("autoPresetSelect").value);
+    });
+
+    $("autoProjectName").addEventListener("input", () => {
+      const name = $("autoProjectName").value.trim();
+      const matched = AUTO_PRESETS.findIndex((p) => p.name === name);
+      if (matched >= 0) {
+        $("autoPresetSelect").value = String(matched);
+        $("autoGistDesc").value = AUTO_PRESETS[matched].desc;
+      } else {
+        $("autoPresetSelect").value = "custom";
+        $("autoGistDesc").value = name ? "Production OpenAI deployment & config for " + name : "";
+      }
+    });
+
+    $("autoRandomBtn").addEventListener("click", () => {
+      const idx = Math.floor(Math.random() * AUTO_PRESETS.length);
+      $("autoPresetSelect").value = String(idx);
+      applyAutoPreset(String(idx));
+    });
+
+    $("ghToken").addEventListener("input", () => {
+      $("autoGhToken").value = $("ghToken").value;
+    });
+    $("autoGhToken").addEventListener("input", () => {
+      $("ghToken").value = $("autoGhToken").value;
+    });
+
+    $("autoRunBtn").addEventListener("click", async () => {
+      let currentStepRow = null;
+      const startStep = (num, label) => {
+        const row = document.createElement("div");
+        row.dataset.label = label;
+        row.textContent = num + "/4 " + label;
+        $("autoResult").appendChild(row);
+        currentStepRow = row;
+      };
+      const finishStep = () => {
+        if (!currentStepRow) return;
+        currentStepRow.textContent = "✓ " + currentStepRow.dataset.label;
+        currentStepRow = null;
+      };
+      const appendLine = (line) => {
+        const row = document.createElement("div");
+        row.textContent = line;
+        $("autoResult").appendChild(row);
+      };
+
+      let pat = $("autoGhToken").value.trim() || $("ghToken").value.trim();
+      if (!pat && !hasEnvGithubToken) {
+        const entered = window.prompt("Enter your GitHub Personal Access Token (with Gists Read & Write permission):");
+        if (!entered || !entered.trim()) {
+          $("autoToast").textContent = "Cancelled — GitHub PAT is required.";
+          return;
+        }
+        pat = entered.trim();
+        $("autoGhToken").value = pat;
+        $("ghToken").value = pat;
+      }
+
+      const project = $("autoProjectName").value.trim() || "discord-mod-bot";
+      const gistDesc = $("autoGistDesc").value.trim() || ("Production OpenAI deployment & config for " + project);
+      const tier = $("autoLimitTier").value;
+      const hardLimit = tier === "auto" ? null : Number(tier);
+
+      $("autoRunBtn").disabled = true;
+      $("autoResult").textContent = "";
+      $("autoToast").textContent = "Running...";
+
+      try {
+        startStep(1, "Generating synthetic key & 16 project files for " + project + "...");
+        const genRes = await fetch("/api/generate", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            baseUrl: $("baseUrl").value.trim(),
+            project,
+            model: $("autoModel").value,
+            style: $("autoStyle").value,
+            hardLimit,
+          }),
+        });
+        const genData = await genRes.json();
+        if (!genRes.ok) throw new Error(genData.error || "Key generation failed");
+        finishStep();
+
+        startStep(2, "Saving " + genData.apiKey.slice(0, 18) + "... to keys.json...");
+        const saveRes = await fetch("/api/save-key", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            apiKey: genData.apiKey,
+            hardLimit: genData.billing?.hardLimit ?? hardLimit,
+          }),
+        });
+        const saveData = await saveRes.json();
+        if (!saveRes.ok) throw new Error(saveData.error || "Failed to save key");
+        $("allowedKeysOut").textContent = saveData.allowedKeys || "(none)";
+        $("secretJson").textContent = saveData.keyLimitsJson || "{}";
+        finishStep();
+
+        startStep(3, "Syncing ALLOWED_KEYS & KEY_LIMITS to Cloudflare...");
+        const syncRes = await fetch("/api/sync-secrets", { method: "POST" });
+        const syncData = await syncRes.json();
+        if (!syncRes.ok) throw new Error(syncData.error || "Cloudflare secret sync failed");
+        finishStep();
+
+        startStep(4, "Publishing public multi-file Gist (" + Object.keys(FILENAMES).length + " files)...");
+        const files = {};
+        for (const [key, filename] of Object.entries(FILENAMES)) {
+          if (genData[key]) files[filename] = genData[key];
+        }
+        const gistRes = await fetch("/api/gist", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            files,
+            description: gistDesc,
+            isPublic: true,
+            token: pat || undefined,
+          }),
+        });
+        const gistData = await gistRes.json();
+        if (!gistRes.ok) throw new Error(gistData.error || "Gist upload failed");
+        finishStep();
+
+        appendLine("Done! Key synced to Cloudflare & public Gist published.");
+        const row = document.createElement("div");
+        row.textContent = "Public Gist: ";
+        const link = document.createElement("a");
+        link.href = gistData.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.style.color = "var(--accent)";
+        link.textContent = gistData.url;
+        row.appendChild(link);
+        $("autoResult").appendChild(row);
+        $("autoToast").textContent = "Published!";
+      } catch (err) {
+        if (currentStepRow) {
+          currentStepRow.textContent = "✗ " + currentStepRow.dataset.label;
+          currentStepRow = null;
+        }
+        appendLine("Error: " + (err?.message || String(err)));
+        $("autoToast").textContent = "Failed";
+      } finally {
+        $("autoRunBtn").disabled = false;
+      }
+    });
+
+    populateAutoPresets();
+    applyAutoPreset("0");
+    loadSavedKeys().then((data) => {
+      if (data && typeof data.hasGithubToken === "boolean") {
+        hasEnvGithubToken = data.hasGithubToken;
+      }
+    });
     generate();
   </script>
 </body>
@@ -586,7 +938,7 @@ export function createDevGuiServer({
 } = {}) {
   try {
     process.loadEnvFile();
-  } catch {}
+  } catch { }
   const resolvedDefaultUrl =
     defaultBaseUrl || process.env.GATEWAY_BASE_URL || "https://your-gateway.workers.dev/v1";
   const escapedDefaultUrl = resolvedDefaultUrl.replace(/"/g, "&quot;");
@@ -648,8 +1000,34 @@ export function createDevGuiServer({
         JSON.stringify({
           allowedKeys: store.ALLOWED_KEYS.join(","),
           keyLimitsJson: JSON.stringify(store.KEY_LIMITS, null, 2),
+          hasGithubToken: Boolean(process.env.GITHUB_TOKEN || process.env.GH_TOKEN),
         })
       );
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/sync-secrets") {
+      try {
+        const output = await new Promise((resolve, reject) => {
+          execFile(
+            "node",
+            [path.resolve(process.cwd(), "tools/sync-secrets.mjs")],
+            { cwd: process.cwd(), encoding: "utf8" },
+            (err, stdout, stderr) => {
+              if (err) {
+                reject(new Error((stderr || stdout || err.message || "sync-secrets failed").trim()));
+                return;
+              }
+              resolve((stdout || "").trim());
+            }
+          );
+        });
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: true, output }));
+      } catch (err) {
+        res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
       return;
     }
 
@@ -742,7 +1120,7 @@ export function createDevGuiServer({
         if (tmpDir) {
           try {
             fs.rmSync(tmpDir, { recursive: true, force: true });
-          } catch {}
+          } catch { }
         }
       }
     }

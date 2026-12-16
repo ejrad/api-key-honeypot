@@ -382,6 +382,12 @@ test("dev-gui serves localhost HTML and generates realistic snippets", async () 
     const html = await pageRes.text();
     assert.match(html, /#273338/);
     assert.match(html, /Gateway Key/);
+    assert.match(html, /id="modeAutoBtn"/);
+    assert.match(html, /discord-mod-bot/);
+    assert.match(html, /changelog-release-bot/);
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, "Expected inline script in dev-gui HTML");
+    assert.doesNotThrow(() => new Function(scriptMatch[1]));
 
     const genRes = await fetch(`${base}/api/generate`, {
       method: "POST",
