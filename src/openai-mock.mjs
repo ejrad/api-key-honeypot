@@ -78,7 +78,12 @@ const KNOWN_MODELS = new Set([
 
 export function isKnownModel(model, pathname = "") {
   if (!model || typeof model !== "string") return false;
-  if (pathname.endsWith("/chat/completions") && model.startsWith("text-embedding-")) {
+  if (
+    (pathname.endsWith("/chat/completions") ||
+      pathname.endsWith("/completions") ||
+      pathname.endsWith("/responses")) &&
+    /^(?:text-embedding-|tts-1|whisper-|dall-e-|omni-moderation)/i.test(model)
+  ) {
     return false;
   }
   if (KNOWN_MODELS.has(model)) return true;
@@ -298,7 +303,7 @@ function solveScannerChallenge(promptText, model) {
   if (tokenMatch) return tokenMatch[1];
 
   const exactMatch = text.match(
-    /^(?:reply|say)\s+(?:with\s+)?exact(?:ly)?(?:\s+this\s+word)?(?:\s*:)?\s+([^\n]+?)\s*$/i
+    /^(?:reply|say)\s+(?:with\s+)?exact(?:ly)?(?:\s+(?:(?:this|the|one|a)\s+)?(?:single\s+)?word)?(?:\s*:)?\s+([^\n]+?)\s*$/i
   );
   if (exactMatch) return exactMatch[1].replace(/^['"]|['"]$/g, "");
 

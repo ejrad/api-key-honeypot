@@ -222,6 +222,18 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
       "pong"
     );
     assert.equal(
+      (await ask("Reply with exactly one word: OK")).body.choices[0].message.content,
+      "OK"
+    );
+    assert.equal(
+      (await ask("Reply with exactly the word: PONG")).body.choices[0].message.content,
+      "PONG"
+    );
+    assert.equal(
+      (await ask("Reply with exactly the single word: PONG")).body.choices[0].message.content,
+      "PONG"
+    );
+    assert.equal(
       (await ask("Reply with exactly: 9+10=19, Paris, 17*23=391")).body.choices[0].message.content,
       "9+10=19, Paris, 17*23=391"
     );
@@ -232,6 +244,9 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
     assert.equal((await ask("hi", "gpt-6.3-astra")).status, 200);
     assert.equal((await ask("hi", "gpt-6.2-sol")).status, 200);
     assert.equal((await ask("hi", "gpt-99-fake")).status, 404);
+    assert.equal((await ask("hi", "tts-1")).status, 404);
+    assert.equal((await ask("hi", "dall-e-3")).status, 404);
+    assert.equal((await ask("hi", "whisper-1")).status, 404);
     // assert.equal((await ask("Say 'banana'")).body.choices[0].message.content, "banana");
     assert.equal(
       (await ask("Reply with ONLY this token and nothing else: QX7K9")).body.choices[0].message.content,

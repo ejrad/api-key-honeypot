@@ -11,3 +11,8 @@ interesting-logs.json
 input-logs.json
 keys.json
 logs-export*.json
+*.pdf
+
+# local intel dumps
+exports/
+
