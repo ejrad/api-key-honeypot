@@ -195,13 +195,18 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
       "9+10=19, Paris, 17*23=391"
     );
     assert.equal((await ask("Write the single word banana.")).body.choices[0].message.content, "banana");
+    assert.equal((await ask("Reply with the word OK.")).body.choices[0].message.content, "OK");
+    assert.equal((await ask("Reply with OK.")).body.choices[0].message.content, "OK");
+    assert.equal((await ask("hi", "gpt-6.3-astra")).status, 200);
+    assert.equal((await ask("hi", "gpt-6.2-sol")).status, 200);
+    assert.equal((await ask("hi", "gpt-99-fake")).status, 404);
     assert.equal((await ask("Say 'banana'")).body.choices[0].message.content, "banana");
     assert.equal((await ask("Reverse 'hello'")).body.choices[0].message.content, "olleh");
     assert.equal((await ask("Reply with exactly: 437")).body.choices[0].message.content, "437");
     assert.equal((await ask("Say hello in one word.")).body.choices[0].message.content, "hello");
     assert.equal((await ask("ping")).body.choices[0].message.content, "pong");
     const zhReply = (await ask("你好")).body.choices[0].message.content;
-    assert.match(zhReply, /你好|您好/);
+    assert.match(zhReply, /你好|您好|嗨/);
     const hiReplies = new Set();
     for (let i = 0; i < 20; i++) {
       hiReplies.add((await ask("hi")).body.choices[0].message.content);

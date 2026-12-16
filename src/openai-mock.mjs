@@ -13,8 +13,31 @@ const KNOWN_MODELS = new Set([
   "gpt-4",
   "gpt-4.1",
   "gpt-4.1-mini",
+  "gpt-4.1-nano",
+  "gpt-4.5-preview",
+  "gpt-5",
+  "gpt-5-mini",
+  "gpt-5-nano",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+  "gpt-6",
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "gpt-6-terra",
+  "gpt-6-luna",
+  "gpt-6.1-terra",
+  "gpt-6.2-astra",
+  "gpt-6.2-sol",
+  "gpt-6.3-astra",
+  "chatgpt-4o-latest",
+  "o1-mini",
+  "o1-preview",
   "o3",
+  "o3-pro",
   "o4-mini",
+  "text-embedding-3-large",
+  "text-embedding-ada-002",
 ]);
 
 export function isKnownModel(model, pathname = "") {
@@ -23,8 +46,9 @@ export function isKnownModel(model, pathname = "") {
     return false;
   }
   if (KNOWN_MODELS.has(model)) return true;
-  if (/^(no-such|invalid|fake|nonexistent|bogus)/i.test(model)) return false;
-  return /^(gpt-|o[134](?:-|$)|text-embedding-)/i.test(model);
+  return /^(?:gpt-(?:3\.5-turbo|4|4-turbo|4o|4o-mini|4\.1(?:-mini|-nano)?|5(?:\.\d+)?(?:-(?:mini|nano|sol|terra|luna|astra))?|6(?:\.\d+)?(?:-(?:astra|sol|terra|luna))?)|o[134](?:-mini|-preview|-pro)?)(?:-\d{4}-\d{2}-\d{2}|-latest)?$/i.test(
+    model
+  );
 }
 
 export function isPlausibleApiKey(apiKey, allowedKeys = []) {
@@ -241,7 +265,9 @@ function solveScannerChallenge(promptText, model) {
   );
   if (exactMatch) return exactMatch[1].replace(/^['"]|['"]$/g, "");
 
-  const sayMatch = text.match(/^(?:say|write\s+the\s+single\s+word)\s+['"]?([A-Za-z0-9_-]+)['"]?\.?$/i);
+  const sayMatch = text.match(
+    /^(?:say|write\s+the\s+single\s+word|reply\s+with(?:\s+the\s+word)?)\s+['"]?([A-Za-z0-9_-]+)['"]?\.?$/i
+  );
   if (sayMatch) return sayMatch[1];
 
   const oneWordMatch = text.match(/^say\s+([A-Za-z0-9._-]+)\s+in\s+one\s+word\.?$/i);
