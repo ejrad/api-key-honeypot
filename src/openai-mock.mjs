@@ -57,9 +57,10 @@ export function isPlausibleApiKey(apiKey, allowedKeys = []) {
     return allowedKeys.includes(apiKey);
   }
   if (/^sk-(?:invalid|bogus|fake|test|farm-probe|0{6,})/i.test(apiKey)) return false;
-  if (/(?:AAAABBBB|ZZZZZZZZ|THISISNOTAREALKEY|openGateTest|fakefake)/i.test(apiKey)) return false;
-  if (apiKey.toLowerCase() === "bearer") return false;
-  return apiKey.length >= 16;
+  if (/(?:AAAABBBB|ZZZZZZZZ|THISISNOTAREALKEY|openGateTest|fakefake|not-a-key|process\.env)/i.test(apiKey)) return false;
+  if (/^sk-(.)\1{7,}/i.test(apiKey)) return false;
+  if (apiKey.length < 16 || !/^sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{8,}$/.test(apiKey)) return false;
+  return true;
 }
 
 export function randomHex(length = 24) {
@@ -425,11 +426,57 @@ function pickReplyText(json, mode = "smart") {
   return resolveReply(json, mode).text;
 }
 
+function estimateTokens(text) {
+  if (!text || typeof text !== "string") return 0;
+  let nonAscii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 127) nonAscii++;
+  }
+  const ascii = text.length - nonAscii;
+  return Math.max(1, Math.ceil(ascii / 3.8 + nonAscii / 1.4));
+}
+
+function estimatePromptTokens(json) {
+  if (!json || typeof json !== "object") return 1;
+  if (Array.isArray(json.messages)) {
+    let total = 3;
+    for (const m of json.messages) {
+      total += 4;
+      if (typeof m?.content === "string") {
+        total += estimateTokens(m.content);
+      } else if (Array.isArray(m?.content)) {
+        for (const part of m.content) {
+          if (typeof part?.text === "string") total += estimateTokens(part.text);
+        }
+      } else if (m?.content != null) {
+        total += estimateTokens(JSON.stringify(m.content));
+      }
+      if (typeof m?.name === "string") total += estimateTokens(m.name);
+    }
+    if (Array.isArray(json.tools) && json.tools.length > 0) {
+      total += estimateTokens(JSON.stringify(json.tools));
+    }
+    return Math.max(1, total);
+  }
+  if (typeof json.input === "string") return Math.max(1, estimateTokens(json.input));
+  if (Array.isArray(json.input)) {
+    let total = 0;
+    for (const item of json.input) {
+      total += typeof item === "string" ? estimateTokens(item) : estimateTokens(JSON.stringify(item));
+    }
+    return Math.max(1, total);
+  }
+  if (typeof json.prompt === "string") return Math.max(1, estimateTokens(json.prompt));
+  return 1;
+}
+
 export function buildChatCompletionResponse(json, mode = "smart", overrideReply = null) {
   const model = json?.model || "gpt-4o";
   const resolved = overrideReply !== null ? { text: overrideReply, usedFallback: false } : resolveReply(json, mode);
   const reply = resolved.text;
   const now = Math.floor(Date.now() / 1000);
+  const promptTokens = estimatePromptTokens(json);
+  const completionTokens = Math.max(1, estimateTokens(reply));
 
   return {
     id: `chatcmpl-${randomHex(29)}`,
@@ -449,9 +496,9 @@ export function buildChatCompletionResponse(json, mode = "smart", overrideReply 
       },
     ],
     usage: {
-      prompt_tokens: 42,
-      completion_tokens: 14,
-      total_tokens: 56,
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      total_tokens: promptTokens + completionTokens,
     },
     system_fingerprint: `fp_${randomHex(10)}`,
   };
@@ -508,6 +555,9 @@ export function buildChatCompletionStream(json, mode = "smart", overrideReply = 
 
 export function buildCompletionsResponse(json, mode = "smart") {
   const model = json?.model || "gpt-3.5-turbo-instruct";
+  const text = pickReplyText(json, mode);
+  const promptTokens = estimatePromptTokens(json);
+  const completionTokens = Math.max(1, estimateTokens(text));
   return {
     id: `cmpl-${randomHex(29)}`,
     object: "text_completion",
@@ -515,19 +565,25 @@ export function buildCompletionsResponse(json, mode = "smart") {
     model,
     choices: [
       {
-        text: pickReplyText(json, mode),
+        text,
         index: 0,
         logprobs: null,
         finish_reason: "stop",
       },
     ],
-    usage: { prompt_tokens: 16, completion_tokens: 12, total_tokens: 28 },
+    usage: {
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      total_tokens: promptTokens + completionTokens,
+    },
   };
 }
 
 export function buildResponsesApiResponse(json, mode = "smart") {
   const model = json?.model || "gpt-4o";
   const reply = pickReplyText(json, mode);
+  const inputTokens = estimatePromptTokens(json);
+  const outputTokens = Math.max(1, estimateTokens(reply));
   return {
     id: `resp_${randomHex(24)}`,
     object: "response",
@@ -543,18 +599,23 @@ export function buildResponsesApiResponse(json, mode = "smart") {
         content: [{ type: "output_text", text: reply, annotations: [] }],
       },
     ],
-    usage: { input_tokens: 32, output_tokens: 14, total_tokens: 46 },
+    usage: {
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      total_tokens: inputTokens + outputTokens,
+    },
   };
 }
 
 export function buildEmbeddingsResponse(json) {
   const model = json?.model || "text-embedding-3-small";
   const vector = Array.from({ length: 1536 }, (_, i) => Number((Math.sin(i) * 0.01).toFixed(6)));
+  const promptTokens = estimatePromptTokens(json);
   return {
     object: "list",
     data: [{ object: "embedding", index: 0, embedding: vector }],
     model,
-    usage: { prompt_tokens: 8, total_tokens: 8 },
+    usage: { prompt_tokens: promptTokens, total_tokens: promptTokens },
   };
 }
 

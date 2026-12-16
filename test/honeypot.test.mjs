@@ -213,6 +213,15 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
     }
     assert.ok(hiReplies.size >= 2, "Expected varied AI greeting replies");
 
+    const shortPrompt = await ask("ping");
+    const longPrompt = await ask("Explain the difference between TCP and UDP in detail. ".repeat(12));
+    assert.notEqual(shortPrompt.body.usage.prompt_tokens, 42);
+    assert.ok(longPrompt.body.usage.prompt_tokens > shortPrompt.body.usage.prompt_tokens);
+    assert.equal(
+      shortPrompt.body.usage.total_tokens,
+      shortPrompt.body.usage.prompt_tokens + shortPrompt.body.usage.completion_tokens
+    );
+
     assert.equal(
       (await ask('Reply only JSON {"code":"tundra"}. Word: tundra')).body.choices[0].message.content,
       '{"code":"tundra"}'
