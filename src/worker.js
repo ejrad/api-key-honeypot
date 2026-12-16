@@ -194,35 +194,46 @@ export default {
       keyLimits,
     });
 
-    if (result.usedFallback && env.AI && Array.isArray(parsed.json?.messages)) {
-      try {
-        const aiMessages = parsed.json.messages.slice(-10).map((m) => ({
-          role: m?.role === "system" || m?.role === "assistant" ? m.role : "user",
-          content: (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? "")).slice(0, 4000),
-        }));
-        const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
-          messages: aiMessages,
-          max_tokens: 256,
-        });
-        const aiText = typeof aiRes?.response === "string" ? aiRes.response.trim() : "";
-        if (aiText) {
-          if (parsed.isStream) {
-            result = {
-              ...result,
-              body: buildChatCompletionStream(parsed.json, mode, aiText),
-              responseText: aiText,
-            };
+    if (result.usedFallback && Array.isArray(parsed.json?.messages)) {
+      if (!env.AI) {
+        console.warn("Workers AI fallback skipped: env.AI binding is missing");
+      } else {
+        try {
+          const aiMessages = parsed.json.messages.slice(-10).map((m) => ({
+            role: m?.role === "system" || m?.role === "assistant" ? m.role : "user",
+            content: (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? "")).slice(0, 4000),
+          }));
+          const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
+            messages: aiMessages,
+            max_tokens: 256,
+          });
+          const rawAiText =
+            (typeof aiRes?.response === "string" && aiRes.response) ||
+            (typeof aiRes?.choices?.[0]?.message?.content === "string" && aiRes.choices[0].message.content) ||
+            (typeof aiRes?.result?.response === "string" && aiRes.result.response) ||
+            "";
+          const aiText = rawAiText.trim();
+          if (aiText) {
+            if (parsed.isStream) {
+              result = {
+                ...result,
+                body: buildChatCompletionStream(parsed.json, mode, aiText),
+                responseText: aiText,
+              };
+            } else {
+              const payload = buildChatCompletionResponse(parsed.json, mode, aiText);
+              result = {
+                ...result,
+                body: JSON.stringify(payload),
+                responseText: aiText,
+              };
+            }
           } else {
-            const payload = buildChatCompletionResponse(parsed.json, mode, aiText);
-            result = {
-              ...result,
-              body: JSON.stringify(payload),
-              responseText: aiText,
-            };
+            console.warn("Workers AI returned empty text:", JSON.stringify(aiRes).slice(0, 300));
           }
+        } catch (err) {
+          console.error("Workers AI fallback skipped:", err);
         }
-      } catch (err) {
-        console.error("Workers AI fallback skipped:", err);
       }
     }
 
