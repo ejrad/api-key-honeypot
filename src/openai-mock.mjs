@@ -256,6 +256,8 @@ function solveScannerChallenge(promptText, model) {
       "你好！请问有什么我可以帮您的？",
       "你好！今天想聊点什么或需要什么帮助？",
       "您好！有什么我可以协助您的吗？",
+      "嗨！请告诉我你想处理什么问题。",
+      "你好呀，有什么需要我帮忙的地方吗？",
     ];
     return zh[Math.floor(Math.random() * zh.length)];
   }
@@ -263,6 +265,8 @@ function solveScannerChallenge(promptText, model) {
     const es = [
       "¡Hola! ¿En qué puedo ayudarte hoy?",
       "¡Hola! ¿Qué estás construyendo o en qué te puedo echar una mano?",
+      "¡Buenas! Cuéntame qué necesitas.",
+      "¡Hola! Estoy listo cuando tú lo estés.",
     ];
     return es[Math.floor(Math.random() * es.length)];
   }
@@ -270,6 +274,8 @@ function solveScannerChallenge(promptText, model) {
     const fr = [
       "Bonjour ! Comment puis-je vous aider aujourd'hui ?",
       "Bonjour ! Que puis-je faire pour vous aider ?",
+      "Salut ! Sur quoi travaillez-vous aujourd'hui ?",
+      "Bonjour ! Dites-moi ce dont vous avez besoin.",
     ];
     return fr[Math.floor(Math.random() * fr.length)];
   }
@@ -283,6 +289,22 @@ function solveScannerChallenge(promptText, model) {
       "Hey there! Need help with code, writing, or something else?",
       "Hi! Ask away whenever you're ready.",
       "Hello! What can I help you figure out today?",
+      "Hey! What would you like to tackle?",
+      "Hi there — how's it going? What can I do for you?",
+      "Hello! Ready whenever you are. What are we working on?",
+      "Hi! Tell me what you're trying to get done and we'll jump right in.",
+      "Hey there! Got a question, bug, or idea you want to explore?",
+      "Good to see you! What can I help you with?",
+      "Hi! Whether it's debugging, drafting, or brainstorming, I'm here to help.",
+      "Hello! Drop a prompt or question whenever you're ready.",
+      "Hey! How can I make your day a bit easier?",
+      "Hi there! What's on the agenda?",
+      "Hello — what would you like to look into?",
+      "Hey! Fire away with whatever you need.",
+      "Hi! Let me know what you're building or troubleshooting.",
+      "Hello! Always glad to help. What's up?",
+      "Hey there! What topic or task can I help you with?",
+      "Hi! Give me a little context on what you need, and we'll go from there.",
     ];
     return greetings[Math.floor(Math.random() * greetings.length)];
   }
