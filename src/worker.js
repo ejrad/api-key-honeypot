@@ -1,4 +1,6 @@
 import {
+  buildChatCompletionResponse,
+  buildChatCompletionStream,
   buildRateLimitResponse,
   constantTimeEqual,
   extractAuthKey,
@@ -186,11 +188,43 @@ export default {
       .map((s) => s.trim())
       .filter(Boolean);
     const keyLimits = parseKeyLimits(env.KEY_LIMITS);
-    const result = routeOpenAIRequest(request.method, url.pathname, parsed, mode, {
+    let result = routeOpenAIRequest(request.method, url.pathname, parsed, mode, {
       apiKey: entry.api_key,
       allowedKeys,
       keyLimits,
     });
+
+    if (result.usedFallback && env.AI && Array.isArray(parsed.json?.messages)) {
+      try {
+        const aiMessages = parsed.json.messages.slice(-10).map((m) => ({
+          role: m?.role === "system" || m?.role === "assistant" ? m.role : "user",
+          content: (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? "")).slice(0, 4000),
+        }));
+        const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+          messages: aiMessages,
+          max_tokens: 256,
+        });
+        const aiText = typeof aiRes?.response === "string" ? aiRes.response.trim() : "";
+        if (aiText) {
+          if (parsed.isStream) {
+            result = {
+              ...result,
+              body: buildChatCompletionStream(parsed.json, mode, aiText),
+              responseText: aiText,
+            };
+          } else {
+            const payload = buildChatCompletionResponse(parsed.json, mode, aiText);
+            result = {
+              ...result,
+              body: JSON.stringify(payload),
+              responseText: aiText,
+            };
+          }
+        }
+      } catch (err) {
+        console.error("Workers AI fallback skipped:", err);
+      }
+    }
 
     entry.response_status = result.status;
     entry.response_text = result.responseText || null;

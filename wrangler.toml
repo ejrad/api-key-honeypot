@@ -6,6 +6,9 @@ compatibility_date = "2025-01-01"
 RESPONSE_MODE = "smart"
 # Set ALLOWED_KEYS and KEY_LIMITS via `npx wrangler secret put` (or .dev.vars locally)
 
+[ai]
+binding = "AI"
+
 # Create D1 database with: npx wrangler d1 create honeypot-logs
 # Then replace database_id below with the ID printed by wrangler.
 [[d1_databases]]
