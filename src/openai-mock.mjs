@@ -302,18 +302,10 @@ function solveScannerChallenge(promptText, model) {
   );
   if (exactMatch) return exactMatch[1].replace(/^['"]|['"]$/g, "");
 
-  const sayMatch = text.match(
-    /^(?:say|write\s+the\s+single\s+(?:word|number|digit)|reply\s+with(?:\s+the\s+(?:word|number|digit|string|text))?)\s+['"]?([A-Za-z0-9_-]+)['"]?\.?$/i
-  );
-  if (sayMatch) return sayMatch[1];
-
-  const oneWordMatch = text.match(/^say\s+([A-Za-z0-9._-]+)\s+in\s+one\s+word\.?$/i);
-  if (oneWordMatch) return oneWordMatch[1];
-
   const reverseMatch = text.match(/^reverse\s+(?:the\s+string\s+)?['"]?([A-Za-z0-9._-]+)['"]?$/i);
   if (reverseMatch) return reverseMatch[1].split("").reverse().join("");
 
-  if (/^(ping|p)\??$/i.test(text)) return "Pong! 🏓";
+  if (/^ping\??$/i.test(text)) return "Pong! 🏓";
   if (/^你好[!?.]*$/i.test(text)) {
     const zh = [
       "你好！请问有什么我可以帮您的？",
