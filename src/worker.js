@@ -2,6 +2,8 @@ import {
   buildChatCompletionResponse,
   buildChatCompletionStream,
   buildRateLimitResponse,
+  buildResponsesApiResponse,
+  buildResponsesApiStream,
   constantTimeEqual,
   extractAuthKey,
   normalizeHeaders,
@@ -194,15 +196,44 @@ export default {
       keyLimits,
     });
 
-    if (result.usedFallback && Array.isArray(parsed.json?.messages)) {
+    const hasChatMessages = Array.isArray(parsed.json?.messages);
+    const hasResponsesInput =
+      typeof parsed.json?.input === "string" || Array.isArray(parsed.json?.input);
+
+    if (result.usedFallback && (hasChatMessages || hasResponsesInput)) {
       if (!env.AI) {
         console.warn("Workers AI fallback skipped: env.AI binding is missing");
       } else {
         try {
-          const aiMessages = parsed.json.messages.slice(-10).map((m) => ({
-            role: m?.role === "system" || m?.role === "assistant" ? m.role : "user",
-            content: (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? "")).slice(0, 4000),
-          }));
+          const requestedModel = parsed.model || "gpt-4o";
+          const rawMsgs = [];
+          if (typeof parsed.json?.instructions === "string" && parsed.json.instructions.trim()) {
+            rawMsgs.push({ role: "system", content: parsed.json.instructions.slice(0, 4000) });
+          }
+          if (hasChatMessages) {
+            for (const m of parsed.json.messages.slice(-10)) {
+              rawMsgs.push({
+                role: m?.role === "system" || m?.role === "assistant" ? m.role : "user",
+                content: (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? "")).slice(0, 4000),
+              });
+            }
+          } else if (typeof parsed.json?.input === "string") {
+            rawMsgs.push({ role: "user", content: parsed.json.input.slice(0, 4000) });
+          } else if (Array.isArray(parsed.json?.input)) {
+            for (const m of parsed.json.input.slice(-10)) {
+              rawMsgs.push({
+                role: m?.role === "system" || m?.role === "assistant" ? m.role : "user",
+                content: (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? m ?? "")).slice(0, 4000),
+              });
+            }
+          }
+          const aiMessages = [
+            {
+              role: "system",
+              content: `You are ${requestedModel}, an AI assistant developed by OpenAI. Never mention Meta, LLaMA, Llama, or Cloudflare. If asked what model you are, say ${requestedModel}. Follow formatting instructions concisely.`,
+            },
+            ...rawMsgs,
+          ];
           const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
             messages: aiMessages,
             max_tokens: 256,
@@ -214,7 +245,22 @@ export default {
             "";
           const aiText = rawAiText.trim();
           if (aiText) {
-            if (parsed.isStream) {
+            if (result.isResponsesApi) {
+              if (parsed.isStream) {
+                result = {
+                  ...result,
+                  body: buildResponsesApiStream(parsed.json, mode, aiText),
+                  responseText: aiText,
+                };
+              } else {
+                const payload = buildResponsesApiResponse(parsed.json, mode, aiText);
+                result = {
+                  ...result,
+                  body: JSON.stringify(payload),
+                  responseText: aiText,
+                };
+              }
+            } else if (parsed.isStream) {
               result = {
                 ...result,
                 body: buildChatCompletionStream(parsed.json, mode, aiText),

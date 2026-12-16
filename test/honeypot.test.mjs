@@ -130,6 +130,25 @@ test("POST /v1/chat/completions (non-streaming & streaming) logs full conversati
     assert.equal(summary.totalRequests, 2);
     assert.equal(summary.chatRequests, 2);
     assert.equal(summary.uniqueKeys, 2);
+
+    const res3 = await fetch(`${srv.baseUrl}/v1/responses`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer sk-proj-attacker2",
+      },
+      body: JSON.stringify({
+        model: "gpt-4o",
+        stream: true,
+        input: "ping",
+      }),
+    });
+    assert.equal(res3.status, 200);
+    assert.match(res3.headers.get("content-type"), /text\/event-stream/);
+    const respSse = await res3.text();
+    assert.match(respSse, /event: response\.created/);
+    assert.match(respSse, /event: response\.output_text\.delta/);
+    assert.match(respSse, /event: response\.completed/);
   } finally {
     await srv.close();
   }
@@ -214,7 +233,15 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
     assert.equal((await ask("hi", "gpt-6.2-sol")).status, 200);
     assert.equal((await ask("hi", "gpt-99-fake")).status, 404);
     // assert.equal((await ask("Say 'banana'")).body.choices[0].message.content, "banana");
+    assert.equal(
+      (await ask("Reply with ONLY this token and nothing else: QX7K9")).body.choices[0].message.content,
+      "QX7K9"
+    );
     assert.equal((await ask("Reverse 'hello'")).body.choices[0].message.content, "olleh");
+    assert.equal(
+      (await ask("Reverse the string abcdef. Output only the reversed result.")).body.choices[0].message.content,
+      "fedcba"
+    );
     assert.equal((await ask("Reply with exactly: 437")).body.choices[0].message.content, "437");
     // assert.equal((await ask("Say hello in one word.")).body.choices[0].message.content, "hello");
     assert.equal((await ask("ping")).body.choices[0].message.content, "Pong! 🏓");
@@ -238,6 +265,11 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
     assert.equal(
       (await ask('Reply only JSON {"code":"tundra"}. Word: tundra')).body.choices[0].message.content,
       '{"code":"tundra"}'
+    );
+    assert.notEqual(
+      (await ask("Context handoff with json regex {0,150\\} inside " + "x".repeat(260))).body.choices[0]
+        .message.content,
+      "{0,150\\}"
     );
     assert.equal(
       (await ask('Отвечай только JSON {"code":"peppercorn"}. Слово: peppercorn')).body.choices[0]

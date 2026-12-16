@@ -293,7 +293,7 @@ function solveScannerChallenge(promptText, model) {
   if (!text) return null;
 
   const tokenMatch = text.match(
-    /reply\s+with\s+exactly\s+this\s+token(?:\s+and\s+nothing\s+else)?\s*:\s*([A-Za-z0-9._-]+)/i
+    /reply\s+with\s+(?:exactly|only)\s+this\s+token(?:\s+and\s+nothing\s+else)?\s*:\s*([A-Za-z0-9._-]+)/i
   );
   if (tokenMatch) return tokenMatch[1];
 
@@ -302,7 +302,9 @@ function solveScannerChallenge(promptText, model) {
   );
   if (exactMatch) return exactMatch[1].replace(/^['"]|['"]$/g, "");
 
-  const reverseMatch = text.match(/^reverse\s+(?:the\s+string\s+)?['"]?([A-Za-z0-9._-]+)['"]?$/i);
+  const reverseMatch = text.match(
+    /^reverse\s+(?:the\s+string\s+)?['"]?([A-Za-z0-9_-]+)['"]?(?:\.\s*output\s+only[^\n]*)?\.?$/i
+  );
   if (reverseMatch) return reverseMatch[1].split("").reverse().join("");
 
   if (/^ping\??$/i.test(text)) return "Pong! 🏓";
@@ -388,12 +390,12 @@ function solveScannerChallenge(promptText, model) {
     return idReplies[Math.floor(Math.random() * idReplies.length)];
   }
 
-  const jsonChallenge = text.match(/json[^\{]*(\{[^\n}]+\})/i);
-  if (jsonChallenge) {
-    try {
-      return JSON.stringify(JSON.parse(jsonChallenge[1]));
-    } catch {
-      return jsonChallenge[1];
+  if (text.length <= 250) {
+    const jsonChallenge = text.match(/json[^\{]*(\{[^\n}]+\})/i);
+    if (jsonChallenge) {
+      try {
+        return JSON.stringify(JSON.parse(jsonChallenge[1]));
+      } catch { }
     }
   }
 
@@ -607,9 +609,9 @@ export function buildCompletionsResponse(json, mode = "smart") {
   };
 }
 
-export function buildResponsesApiResponse(json, mode = "smart") {
+export function buildResponsesApiResponse(json, mode = "smart", overrideReply = null) {
   const model = json?.model || "gpt-4o";
-  const reply = pickReplyText(json, mode);
+  const reply = overrideReply !== null ? overrideReply : pickReplyText(json, mode);
   const inputTokens = estimatePromptTokens(json);
   const outputTokens = Math.max(1, estimateTokens(reply));
   return {
@@ -633,6 +635,108 @@ export function buildResponsesApiResponse(json, mode = "smart") {
       total_tokens: inputTokens + outputTokens,
     },
   };
+}
+
+export function buildResponsesApiStream(json, mode = "smart", overrideReply = null) {
+  const model = json?.model || "gpt-4o";
+  const reply = overrideReply !== null ? overrideReply : pickReplyText(json, mode);
+  const respId = `resp_${randomHex(24)}`;
+  const msgId = `msg_${randomHex(24)}`;
+  const createdAt = Math.floor(Date.now() / 1000);
+  const inputTokens = estimatePromptTokens(json);
+  const outputTokens = Math.max(1, estimateTokens(reply));
+  const encoder = new TextEncoder();
+
+  const baseResponse = {
+    id: respId,
+    object: "response",
+    created_at: createdAt,
+    status: "in_progress",
+    model,
+    output: [],
+  };
+
+  const completedResponse = {
+    id: respId,
+    object: "response",
+    created_at: createdAt,
+    status: "completed",
+    model,
+    output: [
+      {
+        type: "message",
+        id: msgId,
+        status: "completed",
+        role: "assistant",
+        content: [{ type: "output_text", text: reply, annotations: [] }],
+      },
+    ],
+    usage: {
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      total_tokens: inputTokens + outputTokens,
+    },
+  };
+
+  const words = reply.split(" ");
+  let seq = 0;
+  const sse = (type, payload) =>
+    encoder.encode(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: seq++, ...payload })}\n\n`);
+
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(sse("response.created", { response: baseResponse }));
+      controller.enqueue(
+        sse("response.output_item.added", {
+          output_index: 0,
+          item: { id: msgId, type: "message", status: "in_progress", role: "assistant", content: [] },
+        })
+      );
+      controller.enqueue(
+        sse("response.content_part.added", {
+          item_id: msgId,
+          output_index: 0,
+          content_index: 0,
+          part: { type: "output_text", text: "", annotations: [] },
+        })
+      );
+      for (let i = 0; i < words.length; i++) {
+        const delta = i === 0 ? words[i] : ` ${words[i]}`;
+        controller.enqueue(
+          sse("response.output_text.delta", {
+            item_id: msgId,
+            output_index: 0,
+            content_index: 0,
+            delta,
+          })
+        );
+      }
+      controller.enqueue(
+        sse("response.output_text.done", {
+          item_id: msgId,
+          output_index: 0,
+          content_index: 0,
+          text: reply,
+        })
+      );
+      controller.enqueue(
+        sse("response.content_part.done", {
+          item_id: msgId,
+          output_index: 0,
+          content_index: 0,
+          part: { type: "output_text", text: reply, annotations: [] },
+        })
+      );
+      controller.enqueue(
+        sse("response.output_item.done", {
+          output_index: 0,
+          item: completedResponse.output[0],
+        })
+      );
+      controller.enqueue(sse("response.completed", { response: completedResponse }));
+      controller.close();
+    },
+  });
 }
 
 export function buildEmbeddingsResponse(json) {
@@ -910,12 +1014,28 @@ export function routeOpenAIRequest(
   }
 
   if (method === "POST" && (normalized === "/v1/responses" || normalized === "/responses")) {
-    const payload = buildResponsesApiResponse(parsedBody.json, mode);
+    const resolved = resolveReply(parsedBody.json, mode);
+    if (parsedBody.isStream) {
+      return {
+        status: 200,
+        headers: buildOpenAIHeaders({
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+        }),
+        body: buildResponsesApiStream(parsedBody.json, mode, resolved.text),
+        responseText: resolved.text,
+        usedFallback: resolved.usedFallback,
+        isResponsesApi: true,
+      };
+    }
+    const payload = buildResponsesApiResponse(parsedBody.json, mode, resolved.text);
     return {
       status: 200,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify(payload),
       responseText: payload.output[0].content[0].text,
+      usedFallback: resolved.usedFallback,
+      isResponsesApi: true,
     };
   }
 
