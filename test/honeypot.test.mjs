@@ -147,7 +147,11 @@ test("Admin endpoints enforce ADMIN_TOKEN authentication", async () => {
 
 test("generate-bait produces valid-looking keys and base_url snippets", () => {
   const key = generateFakeOpenAIKey("proj");
-  assert.match(key, /^sk-proj-[A-Za-z0-9]{72}$/);
+  assert.match(key, /^sk-proj-[A-Za-z0-9_-]{74}T3BlbkFJ[A-Za-z0-9_-]{74}$/);
+  assert.equal(key.length, 164);
+  const legacyKey = generateFakeOpenAIKey("legacy");
+  assert.match(legacyKey, /^sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}$/);
+  assert.equal(legacyKey.length, 51);
   const snippets = buildBaitSnippets("https://my-honeypot.workers.dev", key);
   assert.equal(snippets.baseUrl, "https://my-honeypot.workers.dev/v1");
   assert.match(snippets.env, /OPENAI_API_KEY=sk-proj-/);

@@ -10,18 +10,20 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const PROJ_ALPHABET = `${ALPHABET}_-`;
+const OPENAI_MARKER = "T3BlbkFJ";
 
-function randomToken(len) {
+function randomToken(len, alphabet = ALPHABET) {
   const bytes = new Uint8Array(len);
   crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("");
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
 export function generateFakeOpenAIKey(style = "proj") {
   if (style === "legacy") {
-    return `sk-${randomToken(48)}`;
+    return `sk-${randomToken(20)}${OPENAI_MARKER}${randomToken(20)}`;
   }
-  return `sk-proj-${randomToken(48)}${randomToken(24)}`;
+  return `sk-proj-${randomToken(74, PROJ_ALPHABET)}${OPENAI_MARKER}${randomToken(74, PROJ_ALPHABET)}`;
 }
 
 export function buildBaitSnippets(baseUrl, apiKey, { model = "gpt-4o", project = "support-triage" } = {}) {
