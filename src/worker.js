@@ -200,7 +200,7 @@ export default {
           role: m?.role === "system" || m?.role === "assistant" ? m.role : "user",
           content: (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? "")).slice(0, 4000),
         }));
-        const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+        const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
           messages: aiMessages,
           max_tokens: 256,
         });
