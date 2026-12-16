@@ -43,6 +43,11 @@ test("GET /v1/models returns OpenAI-compatible model list and logs request", asy
     assert.equal(data.object, "list");
     assert.ok(Array.isArray(data.data));
     assert.ok(data.data.some((m) => m.id === "gpt-4o"));
+    assert.ok(data.data.some((m) => m.id === "gpt-6.3-astra"));
+    assert.ok(data.data.some((m) => m.id === "gpt-5"));
+    assert.ok(data.data.some((m) => m.id === "gpt-4.1"));
+    assert.ok(data.data.some((m) => m.id === "o4-mini"));
+    assert.ok(data.data.some((m) => m.id === "text-embedding-3-large"));
 
     const lines = fs.readFileSync(srv.logFile, "utf8").trim().split("\n");
     assert.equal(lines.length, 1);
@@ -52,6 +57,13 @@ test("GET /v1/models returns OpenAI-compatible model list and logs request", asy
     assert.equal(logged.response_status, 200);
     assert.equal(logged.response_text, "[models list]");
     assert.match(logged.response_preview, /gpt-4o/);
+
+    const unauthHealth = await fetch(`${srv.baseUrl}/health`);
+    assert.equal(unauthHealth.status, 401);
+    const authHealth = await fetch(`${srv.baseUrl}/health`, {
+      headers: { Authorization: "Bearer sk-proj-bait12345" },
+    });
+    assert.equal(authHealth.status, 404);
   } finally {
     await srv.close();
   }

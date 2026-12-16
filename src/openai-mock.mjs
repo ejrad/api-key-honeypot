@@ -1,11 +1,47 @@
 const DEFAULT_MODELS = [
+  { id: "gpt-6.3-astra", created: 1797033600, owned_by: "system" },
+  { id: "gpt-6.2-astra", created: 1794614400, owned_by: "system" },
+  { id: "gpt-6.2-sol", created: 1794614400, owned_by: "system" },
+  { id: "gpt-6.1-terra", created: 1792022400, owned_by: "system" },
+  { id: "gpt-6", created: 1789430400, owned_by: "system" },
+  { id: "gpt-6-astra", created: 1789430400, owned_by: "system" },
+  { id: "gpt-6-sol", created: 1789430400, owned_by: "system" },
+  { id: "gpt-6-terra", created: 1789430400, owned_by: "system" },
+  { id: "gpt-6-luna", created: 1789430400, owned_by: "system" },
+  { id: "gpt-5.6-sol", created: 1784160000, owned_by: "system" },
+  { id: "gpt-5.6-terra", created: 1784160000, owned_by: "system" },
+  { id: "gpt-5.6-luna", created: 1784160000, owned_by: "system" },
+  { id: "gpt-5", created: 1754524800, owned_by: "system" },
+  { id: "gpt-5-mini", created: 1754524800, owned_by: "system" },
+  { id: "gpt-5-nano", created: 1754524800, owned_by: "system" },
+  { id: "gpt-4.5-preview", created: 1740614400, owned_by: "system" },
+  { id: "gpt-4.1", created: 1744588800, owned_by: "system" },
+  { id: "gpt-4.1-mini", created: 1744588800, owned_by: "system" },
+  { id: "gpt-4.1-nano", created: 1744588800, owned_by: "system" },
   { id: "gpt-4o", created: 1715367049, owned_by: "system" },
+  { id: "gpt-4o-2024-11-20", created: 1732060800, owned_by: "system" },
+  { id: "gpt-4o-2024-08-06", created: 1722902400, owned_by: "system" },
   { id: "gpt-4o-mini", created: 1721172741, owned_by: "system" },
+  { id: "chatgpt-4o-latest", created: 1723507200, owned_by: "system" },
   { id: "gpt-4-turbo", created: 1712361441, owned_by: "system" },
+  { id: "gpt-4", created: 1687882411, owned_by: "openai" },
   { id: "gpt-3.5-turbo", created: 1677610602, owned_by: "openai" },
-  { id: "o1", created: 1734375816, owned_by: "system" },
+  { id: "gpt-3.5-turbo-instruct", created: 1692901427, owned_by: "system" },
+  { id: "o4-mini", created: 1744761600, owned_by: "system" },
+  { id: "o3", created: 1744761600, owned_by: "system" },
+  { id: "o3-pro", created: 1749513600, owned_by: "system" },
   { id: "o3-mini", created: 1737146383, owned_by: "system" },
+  { id: "o1", created: 1734375816, owned_by: "system" },
+  { id: "o1-mini", created: 1726099200, owned_by: "system" },
+  { id: "o1-preview", created: 1726099200, owned_by: "system" },
   { id: "text-embedding-3-small", created: 1705948997, owned_by: "system" },
+  { id: "text-embedding-3-large", created: 1705953180, owned_by: "system" },
+  { id: "text-embedding-ada-002", created: 1671217299, owned_by: "openai-internal" },
+  { id: "whisper-1", created: 1677532384, owned_by: "openai-internal" },
+  { id: "tts-1", created: 1681940951, owned_by: "openai-internal" },
+  { id: "tts-1-hd", created: 1699046015, owned_by: "openai-internal" },
+  { id: "dall-e-3", created: 1698785189, owned_by: "system" },
+  { id: "omni-moderation-latest", created: 1726790400, owned_by: "system" },
 ];
 
 const KNOWN_MODELS = new Set([
@@ -780,18 +816,6 @@ export function routeOpenAIRequest(
   }
 
   const normalized = pathname.replace(/\/+$/, "") || "/";
-
-  if (method === "GET" && (normalized === "/" || normalized === "/health" || normalized === "/v1")) {
-    return {
-      status: 200,
-      headers: buildOpenAIHeaders(),
-      body: JSON.stringify({
-        message: "OpenAI API compatible gateway",
-        status: "ok",
-      }),
-      responseText: "ok",
-    };
-  }
 
   if (!isPlausibleApiKey(apiKey, allowedKeys)) {
     const msg = `Incorrect API key provided: ${apiKey || "(empty)"}. You can find your API key at https://platform.openai.com/account/api-keys.`;
