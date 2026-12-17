@@ -65,7 +65,10 @@ function detectHarnessSignal(entry, parsed, bodyText) {
     pathOnly.endsWith("/responses");
   if (!isInferenceEndpoint) return { isHarness: false, reasons: [] };
 
-  const hasTools = Array.isArray(parsed?.json?.tools) && parsed.json.tools.length > 0;
+  const hasTools =
+    Array.isArray(parsed?.json?.tools) &&
+    parsed.json.tools.length > 0 &&
+    ((bodyText && bodyText.length > 1500) || parsed.json.tools.length >= 3);
   const hasHarnessContext =
     Boolean(bodyText) &&
     /<(?:environment_context|system-reminder|project_instructions|antigem-expansion)>|Context handoff \(full_thread_summary\)|# AGENTS\.md instructions|You are a coding agent running in|You are Codex, an agent/i.test(

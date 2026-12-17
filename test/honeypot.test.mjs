@@ -639,6 +639,26 @@ test("Worker sends deduplicated Discord webhook alert when a harness signature i
     );
     assert.equal(webhookCalls.length, 0);
 
+    // 1c. Tiny 1-tool get_weather scanner probe -> should NOT alert
+    await worker.fetch(
+      new Request("https://gateway.example.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "content-type": "application/json",
+          "user-agent": "Go-http-client/1.1",
+          "cf-connecting-ip": "23.92.70.242",
+        },
+        body: JSON.stringify({
+          model: "gpt-4.1-nano",
+          tools: [{ type: "function", function: { name: "get_weather" } }],
+          messages: [{ role: "user", content: "Use the get_weather tool for Paris." }],
+        }),
+      }),
+      env
+    );
+    assert.equal(webhookCalls.length, 0);
+
     // 2. Harness request (opencode UA + tools schema) -> SHOULD alert once
     const harnessReq = () =>
       new Request("https://gateway.example.com/v1/chat/completions", {
@@ -651,7 +671,11 @@ test("Worker sends deduplicated Discord webhook alert when a harness signature i
         },
         body: JSON.stringify({
           model: "gpt-4o",
-          tools: [{ type: "function", function: { name: "bash" } }],
+          tools: [
+            { type: "function", function: { name: "bash" } },
+            { type: "function", function: { name: "read" } },
+            { type: "function", function: { name: "edit" } },
+          ],
           messages: [{ role: "user", content: "ping" }],
         }),
       });
