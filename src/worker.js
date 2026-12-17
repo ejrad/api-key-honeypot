@@ -245,6 +245,7 @@ async function handleAdminRequest(url, request, env) {
 
 async function logRequestToD1(env, entry) {
   if (!env.DB) return;
+  if (entry.response_status === 401 || entry.response_status === 404) return;
   try {
     await env.DB.prepare(
       `INSERT INTO requests (

@@ -692,3 +692,57 @@ test("Worker sends deduplicated Discord webhook alert when a harness signature i
     globalThis.fetch = origFetch;
   }
 });
+
+test("Worker skips D1 logging for 401 and 404 noise while logging 200 requests", async () => {
+  const key = "sk-proj-logfiltertest1234567890abcdef";
+  const insertedStatuses = [];
+  const fakeDb = {
+    prepare(sql) {
+      return {
+        async all() {
+          return { results: [] };
+        },
+        bind(...args) {
+          return {
+            async run() {
+              if (sql.includes("INSERT INTO requests")) {
+                insertedStatuses.push(args[14]);
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const env = { DB: fakeDb, ALLOWED_KEYS: key, RESPONSE_MODE: "smart" };
+
+  // 401 invalid key -> not logged
+  const r401 = await worker.fetch(
+    new Request("https://gateway.example.com/v1/models", {
+      headers: { Authorization: "Bearer sk-proj-invalid", "cf-connecting-ip": "198.51.100.88" },
+    }),
+    env
+  );
+  assert.equal(r401.status, 401);
+
+  // 404 unknown route -> not logged
+  const r404 = await worker.fetch(
+    new Request("https://gateway.example.com/api/user/self", {
+      headers: { Authorization: `Bearer ${key}`, "cf-connecting-ip": "198.51.100.88" },
+    }),
+    env
+  );
+  assert.equal(r404.status, 404);
+
+  // 200 valid request -> logged
+  const r200 = await worker.fetch(
+    new Request("https://gateway.example.com/v1/models", {
+      headers: { Authorization: `Bearer ${key}`, "cf-connecting-ip": "198.51.100.88" },
+    }),
+    env
+  );
+  assert.equal(r200.status, 200);
+  assert.deepEqual(insertedStatuses, [200]);
+});
