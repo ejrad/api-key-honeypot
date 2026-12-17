@@ -31,3 +31,11 @@ CREATE TABLE IF NOT EXISTS allowed_keys (
   usage_limit REAL DEFAULT 100,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS harness_alerts (
+  alert_key TEXT PRIMARY KEY,
+  api_key TEXT,
+  ip TEXT,
+  user_agent TEXT,
+  first_seen TEXT NOT NULL
+);

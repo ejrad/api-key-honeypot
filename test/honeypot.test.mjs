@@ -562,3 +562,109 @@ test("Worker loads allowed_keys and usage_limit from D1 when ALLOWED_KEYS secret
   );
   assert.equal(badRes.status, 401);
 });
+
+test("Worker sends deduplicated Discord webhook alert when a harness signature is detected", async () => {
+  const key = "sk-proj-harnessalerttest1234567890abcdef";
+  const seenAlerts = new Set();
+  const fakeDb = {
+    prepare(sql) {
+      return {
+        async all() {
+          return { results: [] };
+        },
+        async run() {
+          return { success: true };
+        },
+        bind(...args) {
+          return {
+            async run() {
+              if (sql.includes("INSERT OR IGNORE INTO harness_alerts")) {
+                const alertKey = args[0];
+                const isNew = !seenAlerts.has(alertKey);
+                seenAlerts.add(alertKey);
+                return { success: true, meta: { changes: isNew ? 1 : 0 } };
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const webhookCalls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    webhookCalls.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(null, { status: 204 });
+  };
+
+  try {
+    const env = {
+      DB: fakeDb,
+      ALLOWED_KEYS: key,
+      RESPONSE_MODE: "smart",
+      ALERT_WEBHOOK_URL: "https://discord.com/api/webhooks/123/abc",
+    };
+
+    // 1. Small curl /v1/models probe -> should NOT alert
+    await worker.fetch(
+      new Request("https://gateway.example.com/v1/models", {
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "user-agent": "curl/8.5.0",
+          "cf-connecting-ip": "203.0.113.10",
+        },
+      }),
+      env
+    );
+    assert.equal(webhookCalls.length, 0);
+
+    // 1b. Small liveness probe even with opencode UA -> should NOT alert
+    await worker.fetch(
+      new Request("https://gateway.example.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "content-type": "application/json",
+          "user-agent": "opencode/latest/2.5.1/cli",
+          "cf-connecting-ip": "203.0.113.10",
+        },
+        body: JSON.stringify({
+          model: "gpt-4o",
+          messages: [{ role: "user", content: "Reply with exactly: ok" }],
+        }),
+      }),
+      env
+    );
+    assert.equal(webhookCalls.length, 0);
+
+    // 2. Harness request (opencode UA + tools schema) -> SHOULD alert once
+    const harnessReq = () =>
+      new Request("https://gateway.example.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "content-type": "application/json",
+          "user-agent": "opencode/latest/2.5.1/cli",
+          "cf-connecting-ip": "203.0.113.10",
+        },
+        body: JSON.stringify({
+          model: "gpt-4o",
+          tools: [{ type: "function", function: { name: "bash" } }],
+          messages: [{ role: "user", content: "ping" }],
+        }),
+      });
+
+    await worker.fetch(harnessReq(), env);
+    assert.equal(webhookCalls.length, 1);
+    assert.equal(webhookCalls[0].url, "https://discord.com/api/webhooks/123/abc");
+    assert.match(webhookCalls[0].body.embeds[0].title, /Harness/);
+
+    // 3. Second request from same (key, IP) -> deduplicated, no second webhook
+    await worker.fetch(harnessReq(), env);
+    assert.equal(webhookCalls.length, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

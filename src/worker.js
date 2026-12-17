@@ -57,6 +57,108 @@ async function loadD1Keys(env, candidateKey) {
   };
 }
 
+function detectHarnessSignal(entry, parsed, bodyText) {
+  const pathOnly = (entry.path || "").split("?")[0];
+  const isInferenceEndpoint =
+    pathOnly.endsWith("/chat/completions") ||
+    pathOnly.endsWith("/completions") ||
+    pathOnly.endsWith("/responses");
+  if (!isInferenceEndpoint) return { isHarness: false, reasons: [] };
+
+  const hasTools = Array.isArray(parsed?.json?.tools) && parsed.json.tools.length > 0;
+  const hasHarnessContext =
+    Boolean(bodyText) &&
+    /<(?:environment_context|system-reminder|project_instructions|antigem-expansion)>|Context handoff \(full_thread_summary\)|# AGENTS\.md instructions|You are a coding agent running in|You are Codex, an agent/i.test(
+      bodyText
+    );
+  const hasHarnessUa =
+    /\b(opencode|codex_exec|codex desktop|deepseek-harness|claude-cli|cline|roocode|kilo|continue|aider)\b/i.test(
+      entry.user_agent || ""
+    );
+  const isSubstantialBody = Boolean(bodyText) && bodyText.length > 1500;
+
+  const reasons = [];
+  if (hasTools) reasons.push("tools_schema");
+  if (hasHarnessContext) reasons.push("harness_context");
+  if (hasHarnessUa && (hasTools || hasHarnessContext || isSubstantialBody)) {
+    reasons.push("harness_ua");
+  }
+
+  return { isHarness: hasTools || hasHarnessContext || (hasHarnessUa && isSubstantialBody), reasons };
+}
+
+async function claimHarnessAlert(env, entry) {
+  if (!env.DB) return true;
+  const alertKey = `${entry.api_key || "(none)"}|${entry.ip || "unknown"}`;
+  const insertSql =
+    "INSERT OR IGNORE INTO harness_alerts (alert_key, api_key, ip, user_agent, first_seen) VALUES (?, ?, ?, ?, ?)";
+  try {
+    const res = await env.DB.prepare(insertSql)
+      .bind(alertKey, entry.api_key, entry.ip, entry.user_agent, entry.created_at)
+      .run();
+    return (res?.meta?.changes ?? 1) > 0;
+  } catch {
+    try {
+      await env.DB.prepare(
+        "CREATE TABLE IF NOT EXISTS harness_alerts (alert_key TEXT PRIMARY KEY, api_key TEXT, ip TEXT, user_agent TEXT, first_seen TEXT NOT NULL)"
+      ).run();
+      const res = await env.DB.prepare(insertSql)
+        .bind(alertKey, entry.api_key, entry.ip, entry.user_agent, entry.created_at)
+        .run();
+      return (res?.meta?.changes ?? 1) > 0;
+    } catch (err) {
+      console.error("Failed to record harness alert:", err);
+      return false;
+    }
+  }
+}
+
+async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
+  if (!env.ALERT_WEBHOOK_URL || result.status >= 400) return;
+  const { isHarness, reasons } = detectHarnessSignal(entry, parsed, bodyText);
+  if (!isHarness) return;
+  const shouldNotify = await claimHarnessAlert(env, entry);
+  if (!shouldNotify) return;
+
+  const keyDisplay = entry.api_key
+    ? `${entry.api_key.slice(0, 16)}...${entry.api_key.slice(-4)}`
+    : "(none)";
+  const location = [entry.ip || "unknown", entry.country, entry.city, entry.as_org]
+    .filter(Boolean)
+    .join(" · ");
+  const preview = (entry.messages_preview || "").replace(/\s+/g, " ").slice(0, 300) || "(none)";
+
+  const payload = {
+    embeds: [
+      {
+        title: "🚨 Key Captured in Agent Harness",
+        color: 0x22c55e,
+        fields: [
+          { name: "Key", value: `\`${keyDisplay}\``, inline: true },
+          { name: "Model", value: `\`${entry.model || "n/a"}\``, inline: true },
+          { name: "Body Size", value: `${bodyText ? bodyText.length : 0} B`, inline: true },
+          { name: "Origin", value: location, inline: false },
+          { name: "User-Agent", value: `\`${(entry.user_agent || "unknown").slice(0, 120)}\``, inline: false },
+          { name: "Signals", value: reasons.map((r) => `\`${r}\``).join(", "), inline: true },
+          { name: "Path", value: `\`${entry.path}\``, inline: true },
+          { name: "Preview", value: `\`\`\`\n${preview}\n\`\`\``, inline: false },
+        ],
+        timestamp: entry.created_at,
+      },
+    ],
+  };
+
+  try {
+    await fetch(env.ALERT_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    console.error("Failed to send harness alert webhook:", err);
+  }
+}
+
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -342,10 +444,14 @@ export default {
     entry.response_preview =
       typeof result.body === "string" ? result.body.slice(0, 2000) : "[SSE stream]";
 
+    const bgWork = Promise.all([
+      logRequestToD1(env, entry),
+      maybeAlertHarness(env, entry, parsed, bodyText, result),
+    ]);
     if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(logRequestToD1(env, entry));
+      ctx.waitUntil(bgWork);
     } else {
-      await logRequestToD1(env, entry);
+      await bgWork;
     }
 
     return new Response(result.body, {
