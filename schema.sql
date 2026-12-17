@@ -25,3 +25,9 @@ CREATE INDEX IF NOT EXISTS idx_requests_created_at ON requests(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_requests_api_key ON requests(api_key);
 CREATE INDEX IF NOT EXISTS idx_requests_ip ON requests(ip);
 CREATE INDEX IF NOT EXISTS idx_requests_path ON requests(path);
+
+CREATE TABLE IF NOT EXISTS allowed_keys (
+  api_key TEXT PRIMARY KEY,
+  usage_limit REAL DEFAULT 100,
+  created_at TEXT NOT NULL
+);

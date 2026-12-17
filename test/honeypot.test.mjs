@@ -8,6 +8,7 @@ import { buildBaitSnippets, generateFakeOpenAIKey } from "../tools/generate-bait
 import { summarizeLogs } from "../tools/analyze-logs.mjs";
 import { filterInputRows, filterInterestingRows } from "../tools/export-interesting.mjs";
 import { createDevGuiServer } from "../tools/dev-gui.mjs";
+import worker from "../src/worker.js";
 
 function startTestServer(adminToken = "test-secret-token", extraOpts = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "honeypot-test-"));
@@ -517,4 +518,47 @@ test("Billing endpoints return consistent per-key limits, manual overrides, and 
   } finally {
     await srv.close();
   }
+});
+
+test("Worker loads allowed_keys and usage_limit from D1 when ALLOWED_KEYS secret is empty", async () => {
+  const d1Key = "sk-proj-d1testkey1234567890abcdefghijklmnopqrstuvwxyz1234567890";
+  const fakeDb = {
+    prepare(sql) {
+      return {
+        async all() {
+          if (sql.includes("FROM allowed_keys")) {
+            return { results: [{ api_key: d1Key, usage_limit: 420 }] };
+          }
+          return { results: [] };
+        },
+        bind() {
+          return { async run() { return { success: true }; } };
+        },
+      };
+    },
+  };
+  const env = { DB: fakeDb, RESPONSE_MODE: "smart" };
+  const okRes = await worker.fetch(
+    new Request("https://gateway.example.com/v1/dashboard/billing/subscription", {
+      headers: {
+        Authorization: `Bearer ${d1Key}`,
+        "cf-connecting-ip": "198.51.100.77",
+      },
+    }),
+    env
+  );
+  assert.equal(okRes.status, 200);
+  const sub = await okRes.json();
+  assert.equal(sub.hard_limit_usd, 420);
+
+  const badRes = await worker.fetch(
+    new Request("https://gateway.example.com/v1/models", {
+      headers: {
+        Authorization: "Bearer sk-proj-not-in-d1-1234567890",
+        "cf-connecting-ip": "198.51.100.77",
+      },
+    }),
+    env
+  );
+  assert.equal(badRes.status, 401);
 });

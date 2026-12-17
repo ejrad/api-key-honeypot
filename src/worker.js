@@ -15,6 +15,47 @@ import { createRateLimiter } from "./rate-limit.mjs";
 
 const MAX_BODY_CHARS = 512 * 1024;
 const rateLimiter = createRateLimiter({ maxRequests: 20, windowMs: 10_000 });
+const KEYS_CACHE_TTL_MS = 30_000;
+const KEYS_MISS_COOLDOWN_MS = 2_000;
+let cachedD1Keys = { fetchedAt: 0, allowedKeys: [], keySet: new Set(), keyLimits: {} };
+
+async function loadD1Keys(env, candidateKey) {
+  if (!env.DB) return { allowedKeys: [], keyLimits: {} };
+  const now = Date.now();
+  const isStale = now - cachedD1Keys.fetchedAt > KEYS_CACHE_TTL_MS;
+  const isMiss =
+    Boolean(candidateKey) &&
+    !cachedD1Keys.keySet.has(candidateKey) &&
+    now - cachedD1Keys.fetchedAt > KEYS_MISS_COOLDOWN_MS;
+
+  if (isStale || isMiss) {
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT api_key, usage_limit FROM allowed_keys"
+      ).all();
+      const allowedKeys = [];
+      const keySet = new Set();
+      const keyLimits = {};
+      for (const row of results || []) {
+        const key = typeof row?.api_key === "string" ? row.api_key.trim() : "";
+        if (!key) continue;
+        allowedKeys.push(key);
+        keySet.add(key);
+        if (typeof row.usage_limit === "number" && Number.isFinite(row.usage_limit)) {
+          keyLimits[key] = row.usage_limit;
+        }
+      }
+      cachedD1Keys = { fetchedAt: now, allowedKeys, keySet, keyLimits };
+    } catch {
+      cachedD1Keys = { ...cachedD1Keys, fetchedAt: now };
+    }
+  }
+
+  return {
+    allowedKeys: cachedD1Keys.allowedKeys,
+    keyLimits: cachedD1Keys.keyLimits,
+  };
+}
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
@@ -185,11 +226,14 @@ export default {
     };
 
     const mode = env.RESPONSE_MODE || "smart";
-    const allowedKeys = (env.ALLOWED_KEYS || "")
+    const envAllowedKeys = (env.ALLOWED_KEYS || "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    const keyLimits = parseKeyLimits(env.KEY_LIMITS);
+    const envKeyLimits = parseKeyLimits(env.KEY_LIMITS);
+    const d1Keys = await loadD1Keys(env, entry.api_key);
+    const allowedKeys = Array.from(new Set([...envAllowedKeys, ...d1Keys.allowedKeys]));
+    const keyLimits = { ...envKeyLimits, ...d1Keys.keyLimits };
     let result = routeOpenAIRequest(request.method, url.pathname, parsed, mode, {
       apiKey: entry.api_key,
       allowedKeys,

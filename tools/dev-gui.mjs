@@ -377,7 +377,7 @@ const HTML_PAGE = `<!doctype html>
         </div>
       </div>
       <div class="meta-row" style="margin-top:0;">
-        <span>Run <code>npm run sync-secrets</code> in terminal to push <code>keys.json</code> to Cloudflare Secrets without copy-pasting.</span>
+        <span>Run <code>npm run sync-secrets</code> in terminal to push <code>keys.json</code> to Cloudflare D1 (<code>allowed_keys</code>) without copy-pasting.</span>
       </div>
     </section>
     </div>
@@ -844,7 +844,7 @@ const HTML_PAGE = `<!doctype html>
         $("secretJson").textContent = saveData.keyLimitsJson || "{}";
         finishStep();
 
-        startStep(3, "Syncing ALLOWED_KEYS & KEY_LIMITS to Cloudflare...");
+        startStep(3, "Syncing keys & limits to Cloudflare D1...");
         const syncRes = await fetch("/api/sync-secrets", { method: "POST" });
         const syncData = await syncRes.json();
         if (!syncRes.ok) throw new Error(syncData.error || "Cloudflare secret sync failed");
