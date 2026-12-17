@@ -4,7 +4,11 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import {
+  buildChatCompletionResponse,
+  buildChatCompletionStream,
   buildRateLimitResponse,
+  buildResponsesApiResponse,
+  buildResponsesApiStream,
   constantTimeEqual,
   extractAuthKey,
   normalizeHeaders,
@@ -12,7 +16,44 @@ import {
   parseRequestBody,
   routeOpenAIRequest,
 } from "./openai-mock.mjs";
+import { applyPromptGuard } from "./prompt-guard.mjs";
 import { createRateLimiter } from "./rate-limit.mjs";
+
+function materializeGuardResult(result, parsed, mode) {
+  const reply = result._guardReply;
+  if (!reply) return result;
+  const json = result._guardJson || parsed?.json || {};
+  if (result._guardIsResponses) {
+    if (result._guardIsStream || parsed?.isStream) {
+      return {
+        ...result,
+        body: buildResponsesApiStream(json, mode, reply),
+        responseText: reply,
+        usedFallback: false,
+      };
+    }
+    return {
+      ...result,
+      body: JSON.stringify(buildResponsesApiResponse(json, mode, reply)),
+      responseText: reply,
+      usedFallback: false,
+    };
+  }
+  if (result._guardIsStream || parsed?.isStream) {
+    return {
+      ...result,
+      body: buildChatCompletionStream(json, mode, reply),
+      responseText: reply,
+      usedFallback: false,
+    };
+  }
+  return {
+    ...result,
+    body: JSON.stringify(buildChatCompletionResponse(json, mode, reply)),
+    responseText: reply,
+    usedFallback: false,
+  };
+}
 
 const MAX_BODY_BYTES = 512 * 1024;
 
@@ -153,11 +194,15 @@ export function createHoneypotServer({
       body_text: bodyText || null,
     };
 
-    const result = routeOpenAIRequest(req.method || "GET", url.pathname, parsed, responseMode, {
+    let result = routeOpenAIRequest(req.method || "GET", url.pathname, parsed, responseMode, {
       apiKey: entry.api_key,
       allowedKeys,
       keyLimits,
     });
+    const guard = applyPromptGuard(result, bodyText, parsed);
+    if (guard.guarded) {
+      result = materializeGuardResult(guard.result, parsed, responseMode);
+    }
     entry.response_status = result.status;
     entry.response_text = result.responseText || null;
     entry.response_preview =
