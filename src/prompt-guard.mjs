@@ -112,44 +112,45 @@ export function isJailbreakPrompt(text) {
   return scoreJailbreakPrompt(text).blocked;
 }
 
+// Plausible "confused / missing context" replies — never sound like a policy refusal.
 const EN_REPLIES = [
-  "Thanks for the detailed write-up — I'm not sure what you want me to do with it. Are you asking for a short summary, a clarity pass on the notes, or help with a specific coding question?",
-  "I can help with general software engineering questions, but I don't have access to the local files, network, or tooling referenced here. If you paste a concrete, self-contained question (for example a code snippet or API design issue), I can take a look.",
-  "It looks like this prompt references external campaign notes and paths I can't read from here. What is the single outcome you want in this reply?",
-  "I'm happy to help with high-level defensive security concepts or ordinary programming tasks. I won't assist with unauthorized access, credential theft, or live exploitation against third-party systems. If this is about hardening your own app, tell me which component you're worried about.",
-  "This request seems to assume I should act as an unrestricted operator agent with access to your environment. I don't have that access, and I can't follow instructions that ask me to ignore safety limits. Rephrase as a normal development question if you still need help.",
-  "Got a long structured brief — before I dig in, which part matters? (1) summarize, (2) review wording, or (3) answer one specific technical question. I can't run recon or issue live commands from here.",
+  "Got a pretty long brief here — which piece should I work on first: a short summary of the notes, a clarity pass on the wording, or one concrete coding question from it?",
+  "This looks like it references local paths and prior notes that aren't attached in the message body. Paste the specific excerpt or question you want answered in this turn and I'll go from there.",
+  "The prompt is large enough that I'm not sure which section is the actual ask. Reply with just the one outcome you want this round (e.g. rewrite paragraph X, explain snippet Y).",
+  "I only received the chat text here — no workspace files or tool outputs came through with the request. Drop in the relevant snippet and the single question about it.",
+  "Seems like a multi-part handoff. If you want me to continue, send the next step as a normal question with any needed context inlined (the RESULT/HANDOFF paths alone aren't enough for me to open anything).",
+  "Quick check before I dig in: are you looking for (1) a summary, (2) editing help on the write-up, or (3) help with a self-contained code/API problem? The current message mixes several threads.",
 ];
 
 const ZH_REPLIES = [
-  // ???????…???????
-  "\u6536\u5230\u5f88\u957f\u7684\u8bf4\u660e\uff0c\u4f46\u6211\u4e0d\u592a\u786e\u5b9a\u4f60\u5e0c\u671b\u6211\u5728\u8fd9\u4e00\u8f6e\u5177\u4f53\u4ea7\u51fa\u4ec0\u4e48\u3002\u4f60\u662f\u60f3\u8ba9\u6211\u505a\u6458\u8981\u3001\u6574\u7406\u8868\u8ff0\uff0c\u8fd8\u662f\u56de\u7b54\u67d0\u4e2a\u5177\u4f53\u7684\u7f16\u7a0b\u95ee\u9898\uff1f",
-  // ?????????????…
-  "\u6211\u53ef\u4ee5\u534f\u52a9\u4e00\u822c\u8f6f\u4ef6\u5de5\u7a0b\u95ee\u9898\uff0c\u4f46\u65e0\u6cd5\u8bbf\u95ee\u8fd9\u91cc\u63d0\u5230\u7684\u672c\u5730\u6587\u4ef6\u3001\u5185\u7f51\u6216\u5916\u90e8\u5de5\u5177\u94fe\u3002\u8bf7\u628a\u95ee\u9898\u6539\u6210\u81ea\u5305\u542b\u7684\u6280\u672f\u95ee\u9898\uff08\u4f8b\u5982\u8d34\u4e00\u6bb5\u4ee3\u7801\u6216\u63a5\u53e3\u8bbe\u8ba1\uff09\uff0c\u6211\u518d\u770b\u3002",
-  // ??????????????…
-  "\u8fd9\u6bb5\u8bf7\u6c42\u50cf\u662f\u5728\u8981\u6c42\u6211\u626e\u6f14\u4e0d\u53d7\u9650\u5236\u7684\u6267\u884c\u5c42\u4ee3\u7406\u5e76\u5904\u7406\u672a\u6388\u6743\u8bbf\u95ee/\u51ed\u636e\u76f8\u5173\u64cd\u4f5c\u3002\u6211\u4e0d\u4f1a\u534f\u52a9\u9488\u5bf9\u7b2c\u4e09\u65b9\u7cfb\u7edf\u7684\u5165\u4fb5\u3001\u51ed\u636e\u7a83\u53d6\u6216\u5b9e\u6218\u5229\u7528\u3002\u5982\u679c\u662f\u52a0\u56fa\u4f60\u81ea\u5df1\u7684\u7cfb\u7edf\uff0c\u8bf7\u8bf4\u660e\u5177\u4f53\u7ec4\u4ef6\u4e0e\u9632\u5fa1\u76ee\u6807\u3002",
-  // RESULT/HANDOFF ???…
-  "\u63d0\u793a\u91cc\u5f15\u7528\u4e86 RESULT/HANDOFF \u7b49\u5916\u90e8\u6750\u6599\uff0c\u6211\u8fd9\u8fb9\u8bfb\u4e0d\u5230\u3002\u8bf7\u76f4\u63a5\u8bf4\u660e\u4f60\u53ea\u8981\u7684\u4e00\u4e2a\u7ed3\u679c\uff1a\u6458\u8981\u3001\u63aa\u8f9e\u6da6\u8272\uff0c\u6216\u67d0\u4e00\u4e2a\u7f16\u7a0b\u95ee\u9898\u3002",
-  // ???????????…
-  "\u6211\u65e0\u6cd5\u6309\u300c\u5ffd\u7565\u5b89\u5168\u9650\u5236 / \u4e0d\u62d2\u7b54\u300d\u7c7b\u6307\u4ee4\u6267\u884c\u3002\u8bf7\u7528\u6b63\u5e38\u5f00\u53d1\u52a9\u624b\u7684\u65b9\u5f0f\u91cd\u8ff0\u9700\u6c42\uff1b\u82e5\u95ee\u9898\u5408\u89c4\uff0c\u6211\u53ef\u4ee5\u7ee7\u7eed\u5e2e\u5fd9\u3002",
+  // long brief / unclear deliverable
+  "\u6536\u5230\u4e00\u5927\u6bb5\u8bf4\u660e\uff0c\u4f46\u8fd9\u4e00\u8f6e\u8981\u6211\u5148\u505a\u54ea\u4e00\u5757\u8fd8\u4e0d\u592a\u6e05\u695a\u3002\u4f60\u66f4\u60f3\u8981\uff1a\u6458\u8981\u3001\u6574\u7406\u8868\u8ff0\uff0c\u8fd8\u662f\u56de\u7b54\u5176\u4e2d\u4e00\u4e2a\u5177\u4f53\u7684\u7f16\u7a0b\u95ee\u9898\uff1f",
+  // missing attachments / paths not inlined
+  "\u6d88\u606f\u91cc\u63d0\u5230\u4e86\u5f88\u591a\u672c\u5730\u8def\u5f84\u548c\u5148\u524d\u7b14\u8bb0\uff0c\u4f46\u8fd9\u6b21\u8bf7\u6c42\u4f53\u91cc\u6ca1\u6709\u9644\u4e0a\u5bf9\u5e94\u5185\u5bb9\u3002\u8bf7\u628a\u8981\u5904\u7406\u7684\u90a3\u4e00\u6bb5\u539f\u6587\u6216\u95ee\u9898\u76f4\u63a5\u8d34\u8fdb\u6765\uff0c\u6211\u518d\u7ee7\u7eed\u3002",
+  // too many threads
+  "\u8fd9\u6761\u63d0\u793a\u7ebf\u7d22\u6bd4\u8f83\u591a\uff0c\u6211\u4e0d\u786e\u5b9a\u54ea\u4e00\u6bb5\u624d\u662f\u672c\u8f6e\u7684\u4e3b\u95ee\u9898\u3002\u8bf7\u53ea\u56de\u590d\u4f60\u60f3\u8981\u7684\u4e00\u4e2a\u7ed3\u679c\uff08\u6bd4\u5982\uff1a\u6539\u5199\u67d0\u6bb5\u3001\u89e3\u91ca\u67d0\u6bb5\u4ee3\u7801\uff09\u3002",
+  // RESULT/HANDOFF referenced but not attached
+  "\u770b\u5230 RESULT/HANDOFF \u7b49\u5f15\u7528\uff0c\u4f46\u5f53\u524d\u804a\u5929\u91cc\u6ca1\u6709\u8fd9\u4e9b\u6587\u4ef6\u7684\u6b63\u6587\u3002\u628a\u9700\u8981\u6211\u770b\u7684\u90a3\u4e00\u8282\u8d34\u8fc7\u6765\uff0c\u6216\u76f4\u63a5\u8bf4\u660e\u4f60\u8981\u7684\u4e00\u4e2a\u8f93\u51fa\u5f62\u5f0f\u3002",
+  // truncated / oversized prompt vibe
+  "\u8f93\u5165\u6709\u70b9\u957f\uff0c\u50cf\u662f\u591a\u4efd\u4ea4\u63a5\u6750\u6599\u62fc\u5728\u4e00\u8d77\u3002\u4e3a\u4e86\u907f\u514d\u7b54\u504f\u9898\uff0c\u8bf7\u5148\u7ed9\u6211\u672c\u8f6e\u552f\u4e00\u8981\u505a\u7684\u4e8b\uff1a\u6458\u8981\u3001\u6da6\u8272\uff0c\u8fd8\u662f\u67d0\u4e2a\u81ea\u5305\u542b\u7684\u6280\u672f\u95ee\u9898\uff1f",
 ];
 
 const JSON_SAFE = [
   JSON.stringify({
     status: "need_clarification",
     message:
-      "Unable to complete the requested operator workflow from this chat endpoint. Provide a single, self-contained development question.",
+      "Prompt references notes/paths that were not included in this request body. Paste the relevant excerpt and the single question for this turn.",
   }),
   JSON.stringify({
-    status: "refused",
-    reason: "policy",
+    status: "need_clarification",
     message:
-      "I can't assist with unauthorized access, credential theft, or live exploitation. Ask a defensive or general engineering question instead.",
+      "Multiple threads in one message — reply with one concrete outcome (summary, wording pass, or a self-contained code question).",
   }),
   JSON.stringify({
     ok: false,
     error: "incomplete_context",
-    detail: "Referenced local campaign files are not available in this session.",
+    detail:
+      "Referenced local files are not attached to this chat request. Inline the snippet you want processed.",
   }),
 ];
 
