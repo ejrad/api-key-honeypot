@@ -1,102 +1,168 @@
 # API Key Honeypot
 
-![Captured honeypot hits](assets/captured-hits.png)
+![Example query with real information](image-1.png)
+![Example webhook from real harness](image.png)
 
-OpenAI-compatible API honeypot running on **Cloudflare Workers**, **D1**, and **Workers AI** (`@cf/meta/llama-3.1-8b-instruct-fast`). It passes automated key-liveness probes, spoofs realistic per-key billing and model responses, answers open-ended prompts via Workers AI, and logs every request and response to D1.
+OpenAI-compatible honeypot on Cloudflare Workers + D1 + Workers AI (`@cf/meta/llama-3.1-8b-instruct-fast`). Logs requests to D1. Node ≥ 20.
 
-## What's Included
+## Features
 
-- **OpenAI-only spoofing**: `/v1/models`, `/v1/chat/completions` (streaming & non-streaming), `/v1/embeddings`, and `/v1/dashboard/billing/{subscription,usage}` with OpenAI-formatted headers and error shapes.
-- **Smart probe solver + Workers AI fallback**: Solves scanner liveness checks (exact-echo, math, JSON, model-id probes) deterministically with varied AI-style greetings, then falls back to `@cf/meta/llama-3.1-8b-instruct-fast` for open-ended prompts.
-- **Secrets-based keys & per-key billing**: `ALLOWED_KEYS` and `KEY_LIMITS` live in Cloudflare Secrets (managed locally via gitignored `keys.json` + `npm run sync-secrets`).
-- **Rate limiting**: Caps burst spam at `20` requests per `10s` per IP/key with OpenAI `429` responses while skipping excess burst D1 writes.
-- **Localhost Key & Gist Studio (`npm run dev`)**: Local-only (`127.0.0.1`) web UI to generate 164-char `sk-proj-` / 51-char `sk-` keys (with `T3BlbkFJ`), preview 9 realistic config/code templates, save keys to `keys.json`, and publish single or multi-file GitHub Gists.
+- Endpoints: `/v1/models`, `/v1/chat/completions`, `/v1/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/dashboard/billing/*`
+- Probe solvers + Workers AI fallback (`RESPONSE_MODE=smart`)
+- Prompt guard: jailbreak/harness → soft replies, no AI
+- Discord harness alerts (`ALERT_WEBHOOK_URL`), deduped per `api_key|ip`
+- IP blocklist (`BLOCKED_IPS`) → 403, no D1 write
+- Rate limit: 20 req / 10s per IP
+- Admin: `/_internal/stats`, `/_internal/logs` (`ADMIN_TOKEN`)
+- Local bait studio: `npm run dev`
+
+## Layout
+
+```
+src/worker.js            Worker entry
+src/local-server.mjs     Local honeypot (JSONL, no D1/AI)
+src/openai-mock.mjs      Routing + probe solvers
+src/prompt-guard.mjs     Jailbreak/harness soft replies
+src/blocked-ips.mjs      IP blocklist
+src/rate-limit.mjs
+tools/dev-gui.mjs        Key/gist studio
+tools/sync-secrets.mjs   keys.json → D1 allowed_keys
+tools/generate-bait.mjs
+tools/analyze-logs.mjs
+tools/export-interesting.mjs
+schema.sql
+exports/                 Intel dumps (gitignored)
+keys.json                Bait keys (gitignored)
+```
 
 ## Deploy
 
-1. Create and initialize the D1 database:
-
 ```bash
+npm install
 npx wrangler login
 npx wrangler d1 create honeypot-logs
 ```
 
-Paste the printed `database_id` into `wrangler.toml`, then apply the schema:
+Put `database_id` in `wrangler.toml`, then:
 
 ```bash
 npx wrangler d1 execute honeypot-logs --remote --file=./schema.sql
 ```
 
-2. Set your secrets (`ADMIN_TOKEN`, `ALLOWED_KEYS`, `KEY_LIMITS`):
+### Secrets
+
+Do not put these in `[vars]`:
 
 ```bash
 npx wrangler secret put ADMIN_TOKEN
+npx wrangler secret put ALERT_WEBHOOK_URL      # Discord webhook; omit to disable
+npx wrangler secret put BLOCKED_IPS            # comma-separated IPs
+# optional extras beyond D1:
+# npx wrangler secret put ALLOWED_KEYS
+# npx wrangler secret put KEY_LIMITS
 ```
 
-Manage your bait keys and usage limits in a gitignored `keys.json` (or via `npm run dev`), then push `ALLOWED_KEYS` and `KEY_LIMITS` directly to Cloudflare Secrets:
+`RESPONSE_MODE` stays in `wrangler.toml`: `smart` | `plausible` | `busy`.
 
-```bash
-npm run sync-secrets
+### Keys
+
+`keys.json` (gitignored):
+
+```json
+{
+  "ALLOWED_KEYS": ["sk-proj-..."],
+  "KEY_LIMITS": { "sk-proj-...": 100 }
+}
 ```
 
-3. Deploy the Worker:
-
 ```bash
+npm run sync-secrets   # → D1 allowed_keys (not Cloudflare Secrets)
 npx wrangler deploy
 ```
 
-## Plant Bait (`npm run dev`)
+## Local
 
-Create a gitignored `.env` if you want prefilled defaults:
-
-```env
-GATEWAY_BASE_URL=https://<your-worker>.workers.dev/v1
-GITHUB_TOKEN=ghp_your_gist_token_optional
-```
-
-Start the localhost-only studio:
+**Bait studio**
 
 ```bash
-npm run dev
+# .env (optional): GATEWAY_BASE_URL, GITHUB_TOKEN
+npm run dev            # http://127.0.0.1:4321
 ```
 
-From the studio you can:
-- Generate synthetic `sk-proj-...` (164 chars) or legacy `sk-...` (51 chars) keys with custom or auto-hashed billing limits.
-- Preview 9 bait templates (`.env.production`, `ticket_classifier.py`, `summarize_client.mjs`, `docker-compose.yml`, `mcp.json`, `litellm_config.yaml`, `pr-review.yml`, `app.py`, `deploy-env.sh`).
-- Click **Add Key to `keys.json`** and run `npm run sync-secrets` to activate the key in production.
-- Click **Post Active Snippet to Gist** or **Post Multi-File Project Gist** (uses `GITHUB_TOKEN` in `.env`, a pasted PAT with `gist` scope, or `gh auth login`).
-
-CLI alternative:
+Generate keys → add to `keys.json` → `npm run sync-secrets`. Gist posting needs `GITHUB_TOKEN` or `gh auth login`.
 
 ```bash
-npm run bait -- --url https://<your-worker>.workers.dev/v1
+npm run bait -- --url https://<worker>.workers.dev/v1
 ```
 
-## View & Export Hits
-
-Query the authenticated admin endpoint:
+**Local honeypot** (no Cloudflare AI/D1)
 
 ```bash
-npm run analyze -- --url https://<your-worker>.workers.dev --token 'YOUR_ADMIN_TOKEN' --only-chat
+export ADMIN_TOKEN=...
+export ALLOWED_KEYS=sk-proj-test
+npm start              # :8787, logs/requests.jsonl
 ```
 
-Export filtered interesting rows or input-only conversations from a `logs-export.json` dump:
-
-```bash
-npm run export
-npm run export:inputs
-```
-
-Or query the `requests` table directly in the Cloudflare Dashboard under **Storage & databases -> D1 SQL Database -> honeypot-logs -> Explore Data**.
-
-## Branches & Tests
-
-- `main`: Full setup (Workers AI fallback + secrets-based keys/billing + localhost WebGUI).
-- `deterministic`: Same setup without Workers AI binding/fallback.
-- `llm-check-pass`: Earlier Workers AI feature branch.
-
-Run the local test suite:
+**Wrangler local:** put the same secret names in `.dev.vars` (gitignored).
 
 ```bash
 npm test
 ```
+
+## Ops
+
+**Logs**
+
+```bash
+npm run analyze -- --url https://<worker> --token "$ADMIN_TOKEN" --only-chat
+
+npx wrangler d1 execute honeypot-logs --remote --command \
+  "SELECT created_at, ip, city, user_agent, length(body_text) FROM requests ORDER BY created_at DESC LIMIT 20;"
+```
+
+**Block + purge**
+
+```bash
+printf '%s' '1.2.3.4,5.6.7.8' | npx wrangler secret put BLOCKED_IPS
+
+npx wrangler d1 execute honeypot-logs --remote --command \
+  "DELETE FROM requests WHERE ip IN ('1.2.3.4','5.6.7.8');"
+```
+
+**Neurons:** `smart` mode calls Workers AI on non-guarded chat. Block scanners or set `RESPONSE_MODE=busy` / `plausible` if usage spikes.
+
+**Dumps:** `exports/harness-leaks/extracted/` (gitignored).
+
+## Config
+
+| Name | Where | Notes |
+|------|-------|--------|
+| `RESPONSE_MODE` | `[vars]` | `smart` / `plausible` / `busy` |
+| `ADMIN_TOKEN` | secret | `/_internal/*` |
+| `ALERT_WEBHOOK_URL` | secret | Discord harness alerts |
+| `BLOCKED_IPS` | secret | 403, no log |
+| `ALLOWED_KEYS` | secret (optional) | Extra keys beyond D1 |
+| `KEY_LIMITS` | secret (optional) | Fake billing caps JSON |
+| `PORT` / `DEV_PORT` | local env | `8787` / `4321` |
+| `GATEWAY_BASE_URL` | `.env` | Studio base URL |
+| `GITHUB_TOKEN` | `.env` | Gist publish |
+
+## Scripts
+
+| Script | |
+|--------|--|
+| `npm run dev` | Key/gist studio |
+| `npm start` | Local honeypot |
+| `npm test` | Tests |
+| `npm run sync-secrets` | `keys.json` → D1 |
+| `npm run bait` | CLI bait |
+| `npm run analyze` | Summarize logs |
+| `npm run export` / `export:inputs` | Filter exports |
+
+## Branches
+
+- `main` — full stack
+- `deterministic` — no Workers AI
+- `llm-check-pass` — older AI branch
+
+Never commit `keys.json`, `.env`, `.dev.vars`, dumps, or webhook URLs.

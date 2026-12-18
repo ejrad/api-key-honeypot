@@ -13,6 +13,7 @@ import {
 } from "./openai-mock.mjs";
 import { applyPromptGuard, isJailbreakPrompt } from "./prompt-guard.mjs";
 import { createRateLimiter } from "./rate-limit.mjs";
+import { buildBlockedIpResponse, isIpBlocked } from "./blocked-ips.mjs";
 
 function materializeGuardResult(result, parsed, mode) {
   const reply = result._guardReply;
@@ -330,6 +331,13 @@ export default {
 
     const headersObj = normalizeHeaders(request.headers);
     const clientIp = headersObj["cf-connecting-ip"] || headersObj["x-forwarded-for"] || "unknown";
+    if (isIpBlocked(clientIp, env.BLOCKED_IPS)) {
+      const blocked = buildBlockedIpResponse("gpt-4o");
+      return new Response(blocked.body, {
+        status: blocked.status,
+        headers: blocked.headers,
+      });
+    }
     const rate = rateLimiter.check(clientIp);
     if (!rate.allowed) {
       const limited = buildRateLimitResponse("gpt-4o", rate.retryAfterSec);

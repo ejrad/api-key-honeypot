@@ -1,0 +1,10 @@
+---
+description: Never add Co-authored-by or similar git trailers
+alwaysApply: true
+---
+
+# No co-author trailers
+
+Never add `Co-authored-by`, `Signed-off-by`, `Assisted-by`, `Generated-by`, or any other git/GitHub trailer to commit messages, PRs, or docs.
+
+Commit messages are the user's authorship only.
