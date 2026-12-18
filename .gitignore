@@ -12,8 +12,8 @@ input-logs.json
 keys.json
 logs-export*.json
 *.pdf
-
+*svg
 # local intel dumps
 exports/
 
-tools/dump-delegated-full.mjs
+tools/dump*
