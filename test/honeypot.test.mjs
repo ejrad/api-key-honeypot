@@ -746,3 +746,103 @@ test("Worker skips D1 logging for 401 and 404 noise while logging 200 requests",
   assert.equal(r200.status, 200);
   assert.deepEqual(insertedStatuses, [200]);
 });
+
+test("worker caches identical AI prompts and enforces 10/ip/hr AI cap with plausible fallback", async () => {
+  const key = "sk-proj-test-ai-cap-1";
+  let aiCalls = 0;
+  const env = {
+    ALLOWED_KEYS: key,
+    RESPONSE_MODE: "smart",
+    AI: {
+      async run() {
+        aiCalls++;
+        return { response: `AI reply #${aiCalls}` };
+      },
+    },
+  };
+
+  // 1. Prompt caching: same prompt from two different IPs only calls AI once
+  const r1 = await worker.fetch(
+    new Request("https://gateway.example.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${key}`,
+        "cf-connecting-ip": "203.0.113.10",
+      },
+      body: JSON.stringify({
+        model: "gpt-4o",
+        messages: [{ role: "user", content: "Explain why TCP uses a three-way handshake." }],
+      }),
+    }),
+    env
+  );
+  assert.equal(r1.status, 200);
+  const d1 = await r1.json();
+  assert.equal(d1.choices[0].message.content, "AI reply #1");
+  assert.equal(aiCalls, 1);
+
+  const r1Cached = await worker.fetch(
+    new Request("https://gateway.example.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${key}`,
+        "cf-connecting-ip": "203.0.113.11",
+      },
+      body: JSON.stringify({
+        model: "gpt-4o",
+        messages: [{ role: "user", content: "  explain why tcp uses   a three-way handshake. " }],
+      }),
+    }),
+    env
+  );
+  assert.equal(r1Cached.status, 200);
+  const d1Cached = await r1Cached.json();
+  assert.equal(d1Cached.choices[0].message.content, "AI reply #1");
+  assert.equal(aiCalls, 1);
+
+  // 2. 10/ip/hr AI cap: 10 unique prompts succeed via AI, 11th falls back to plausible
+  const capIp = "203.0.113.99";
+  for (let i = 1; i <= 10; i++) {
+    const res = await worker.fetch(
+      new Request("https://gateway.example.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${key}`,
+          "cf-connecting-ip": capIp,
+        },
+        body: JSON.stringify({
+          model: "gpt-4o",
+          messages: [{ role: "user", content: `Unique architectural question number ${i} about distributed caches.` }],
+        }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.choices[0].message.content, `AI reply #${i + 1}`);
+  }
+  assert.equal(aiCalls, 11);
+
+  const r11 = await worker.fetch(
+    new Request("https://gateway.example.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${key}`,
+        "cf-connecting-ip": capIp,
+      },
+      body: JSON.stringify({
+        model: "gpt-4o",
+        messages: [{ role: "user", content: "Unique architectural question number 11 about distributed caches." }],
+      }),
+    }),
+    env
+  );
+  assert.equal(r11.status, 200);
+  const d11 = await r11.json();
+  assert.equal(d11.choices[0].message.content, "How can I help you today?");
+  assert.equal(aiCalls, 11);
+});
