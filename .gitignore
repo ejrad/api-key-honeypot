@@ -16,3 +16,4 @@ logs-export*.json
 # local intel dumps
 exports/
 
+tools/dump-delegated-full.mjs

@@ -28,7 +28,6 @@ function sqlString(value) {
 const now = new Date().toISOString();
 const statements = [
   `CREATE TABLE IF NOT EXISTS allowed_keys (api_key TEXT PRIMARY KEY, usage_limit REAL DEFAULT 100, created_at TEXT NOT NULL);`,
-  `DELETE FROM allowed_keys;`,
 ];
 
 const BATCH_SIZE = 50;
@@ -42,7 +41,7 @@ for (let i = 0; i < allowedKeys.length; i += BATCH_SIZE) {
     })
     .join(",\n  ");
   statements.push(
-    `INSERT OR REPLACE INTO allowed_keys (api_key, usage_limit, created_at) VALUES\n  ${values};`
+    `INSERT INTO allowed_keys (api_key, usage_limit, created_at) VALUES\n  ${values}\nON CONFLICT(api_key) DO UPDATE SET usage_limit = excluded.usage_limit WHERE allowed_keys.usage_limit != excluded.usage_limit;`
   );
 }
 
