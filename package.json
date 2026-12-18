@@ -4,6 +4,7 @@
   "description": "Zero-cost OpenAI-compatible API key honeypot for capturing scanner & attacker traffic",
   "type": "module",
   "scripts": {
+    "setup": "node tools/setup.mjs",
     "dev": "node tools/dev-gui.mjs",
     "start": "node src/local-server.mjs",
     "test": "node --test test/*.test.mjs",

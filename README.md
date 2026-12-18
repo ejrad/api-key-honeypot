@@ -25,6 +25,7 @@ src/openai-mock.mjs      Routing + probe solvers
 src/prompt-guard.mjs     Jailbreak/harness soft replies
 src/blocked-ips.mjs      IP blocklist
 src/rate-limit.mjs
+tools/setup.mjs          Interactive CLI setup
 tools/dev-gui.mjs        Key/gist studio
 tools/sync-secrets.mjs   keys.json → D1 allowed_keys
 tools/generate-bait.mjs
@@ -35,10 +36,20 @@ exports/                 Intel dumps (gitignored)
 keys.json                Bait keys (gitignored)
 ```
 
-## Deploy
+## Setup (CLI)
+
+Interactive — paste values when asked, opens/points you at Cloudflare + Discord as needed:
 
 ```bash
 npm install
+npm run setup
+```
+
+Manual path below if you skip the wizard.
+
+## Deploy (manual)
+
+```bash
 npx wrangler login
 npx wrangler d1 create honeypot-logs
 ```
@@ -57,9 +68,6 @@ Do not put these in `[vars]`:
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put ALERT_WEBHOOK_URL      # Discord webhook; omit to disable
 npx wrangler secret put BLOCKED_IPS            # comma-separated IPs
-# optional extras beyond D1:
-# npx wrangler secret put ALLOWED_KEYS
-# npx wrangler secret put KEY_LIMITS
 ```
 
 `RESPONSE_MODE` stays in `wrangler.toml`: `smart` | `plausible` | `busy`.
@@ -151,6 +159,7 @@ npx wrangler d1 execute honeypot-logs --remote --command \
 
 | Script | |
 |--------|--|
+| `npm run setup` | Interactive deploy wizard |
 | `npm run dev` | Key/gist studio |
 | `npm start` | Local honeypot |
 | `npm test` | Tests |
