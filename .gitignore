@@ -26,3 +26,4 @@ tools/dump*
 *.sqlite3
 archives/
 *.parquet
+*-notes.txt
