@@ -12,7 +12,9 @@
     "analyze": "node tools/analyze-logs.mjs",
     "export": "node tools/export-interesting.mjs",
     "export:inputs": "node tools/export-interesting.mjs --mode inputs --output input-logs.json",
-    "sync-secrets": "node tools/sync-secrets.mjs"
+    "sync-secrets": "node tools/sync-secrets.mjs",
+    "datasette:export": "node tools/datasette-mcp.mjs --export-only",
+    "datasette:mcp": "node tools/datasette-mcp.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

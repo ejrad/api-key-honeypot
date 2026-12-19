@@ -1,0 +1,57 @@
+plugins:
+  datasette-mcp:
+    canned_queries: true
+
+databases:
+  honeypot-logs:
+    queries:
+      recent_harness_hits:
+        title: Recent Harness Hits
+        description: Requests with multi-KB bodies, tool schemas, or agent context markers
+        sql: |
+          SELECT id, created_at, ip, country, as_org, user_agent, api_key, model,
+                 length(body_text) AS body_bytes, substr(messages_preview, 1, 200) AS preview
+          FROM requests
+          WHERE length(body_text) > 1500
+             OR body_text LIKE '%"tools":%'
+             OR body_text LIKE '%<environment_context>%'
+             OR body_text LIKE '%<system-reminder>%'
+          ORDER BY created_at DESC
+          LIMIT 100
+      top_ips:
+        title: Top Active IPs
+        description: Most active IPs with request counts and max body size
+        sql: |
+          SELECT ip, country, as_org, COUNT(*) AS requests,
+                 MAX(length(body_text)) AS max_body_bytes,
+                 MAX(created_at) AS last_seen
+          FROM requests
+          GROUP BY ip
+          ORDER BY requests DESC
+          LIMIT 50
+      storage_by_ip:
+        title: Storage by IP
+        description: Top IPs by total logged payload size (MB)
+        sql: |
+          SELECT ip, country, as_org, COUNT(*) AS rows,
+                 ROUND(SUM(COALESCE(length(body_text), 0) + COALESCE(length(headers_json), 0) + COALESCE(length(response_text), 0)) / 1048576.0, 2) AS data_mb
+          FROM requests
+          GROUP BY ip
+          ORDER BY data_mb DESC
+          LIMIT 30
+      top_models:
+        title: Top Requested Models
+        sql: |
+          SELECT COALESCE(model, '(none)') AS model, response_status, COUNT(*) AS count
+          FROM requests
+          GROUP BY model, response_status
+          ORDER BY count DESC
+          LIMIT 50
+      harness_alerts_list:
+        title: Harness Alerts
+        description: Deduplicated harness captures from harness_alerts
+        sql: |
+          SELECT api_key, ip, user_agent, first_seen
+          FROM harness_alerts
+          ORDER BY first_seen DESC
+          LIMIT 100

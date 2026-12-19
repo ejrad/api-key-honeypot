@@ -17,3 +17,10 @@ logs-export*.json
 exports/
 
 tools/dump*
+.venv-datasette/
+*.db
+*.db.*
+*.db-*
+*.sqlite
+*.sqlite*
+*.sqlite3

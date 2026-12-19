@@ -846,3 +846,15 @@ test("worker caches identical AI prompts and enforces 10/ip/hr AI cap with plaus
   assert.equal(d11.choices[0].message.content, "How can I help you today?");
   assert.equal(aiCalls, 11);
 });
+
+test("datasette-mcp CLI prints help and datasette.yml defines canned queries", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const out = execFileSync("node", ["tools/datasette-mcp.mjs", "--help"], { encoding: "utf8" });
+  assert.match(out, /--export-only/);
+  assert.match(out, /--port/);
+
+  const yml = fs.readFileSync(path.resolve(process.cwd(), "datasette.yml"), "utf8");
+  assert.match(yml, /datasette-mcp:/);
+  assert.match(yml, /canned_queries:\s*true/);
+  assert.match(yml, /recent_harness_hits:/);
+});

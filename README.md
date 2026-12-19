@@ -168,10 +168,89 @@ npx wrangler d1 execute honeypot-logs --remote --command \
 | `npm run analyze` | Summarize logs |
 | `npm run export` / `export:inputs` | Filter exports |
 
+## Datasette MCP (Local SQLite Forensics)
+
+Query your captured D1 logs locally over HTTP and MCP (`/-/mcp`) using [Datasette](https://datasette.io/) + [`datasette-mcp`](https://github.com/simonw/datasette-mcp):
+
+```bash
+npm run datasette:mcp
+```
+
+On first run, this creates `.venv-datasette/`, installs `datasette` and `datasette-mcp`, exports `honeypot-logs` from remote D1 into `honeypot-logs.db`, and starts:
+- Web UI: `http://127.0.0.1:8001`
+- MCP endpoint: `http://127.0.0.1:8001/-/mcp` (includes `list_databases`, `get_database_schema`, `execute_sql`, and canned queries from `datasette.yml`)
+
+To refresh `honeypot-logs.db` from remote D1 later:
+```bash
+npm run datasette:export
+# or: node tools/datasette-mcp.mjs --export
+```
+
+Add to your Antigravity `mcp_config.json` (`~/.gemini/antigravity/mcp_config.json`):
+```json
+{
+  "mcpServers": {
+    "honeypot-datasette": {
+      "serverUrl": "http://127.0.0.1:8001/-/mcp"
+    }
+  }
+}
+```
+
+## Datasette MCP (Local SQLite + AI Querying)
+
+Export your remote D1 `honeypot-logs` database to a local SQLite file and expose a read-only MCP endpoint (`/-/mcp`) via [datasette-mcp](https://github.com/simonw/datasette-mcp):
+
+```bash
+npm run datasette:mcp          # Exports honeypot-logs.db if missing, installs .venv-datasette, serves http://127.0.0.1:8001/-/mcp
+npm run datasette:export       # Refresh honeypot-logs.db from remote D1 anytime
+```
+
+Prebuilt canned queries (`recent_harness_hits`, `top_ips`, `storage_by_ip`, `top_models`, `harness_alerts_list`) are configured in `datasette.yml`.
+
+Add to Antigravity's `mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "honeypot-datasette": {
+      "serverUrl": "http://127.0.0.1:8001/-/mcp"
+    }
+  }
+}
+```
+
+## Datasette MCP (Local SQLite Forensics)
+
+Export `honeypot-logs` from D1 to a local SQLite database and expose it to Antigravity / MCP clients via [`datasette-mcp`](https://github.com/simonw/datasette-mcp):
+
+```bash
+# Auto-creates .venv-datasette, exports D1 -> honeypot-logs.db if missing, and serves /-/mcp
+npm run datasette:mcp
+
+# Refresh honeypot-logs.db from remote D1 anytime
+npm run datasette:export
+```
+
+- **Web UI**: `http://127.0.0.1:8001` (includes canned queries in `datasette.yml`: `recent_harness_hits`, `top_ips`, `storage_by_ip`, `top_models`, `harness_alerts_list`)
+- **MCP Endpoint**: `http://127.0.0.1:8001/-/mcp`
+
+Add to `~/.gemini/antigravity/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "honeypot-datasette": {
+      "serverUrl": "http://127.0.0.1:8001/-/mcp"
+    }
+  }
+}
+```
+
 ## Branches
 
 - `main` — full stack
 - `deterministic` — no Workers AI
 - `llm-check-pass` — older AI branch
 
-Never commit `keys.json`, `.env`, `.dev.vars`, dumps, or webhook URLs.
+Never commit `keys.json`, `.env`, `.dev.vars`, dumps, `*.db`, or webhook URLs.
