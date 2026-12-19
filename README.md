@@ -225,14 +225,18 @@ Add to Antigravity's `mcp_config.json`:
 Export `honeypot-logs` from D1 to a local SQLite database and expose it to Antigravity / MCP clients via [`datasette-mcp`](https://github.com/simonw/datasette-mcp):
 
 ```bash
-# Auto-creates .venv-datasette, exports D1 -> honeypot-logs.db if missing, and serves /-/mcp
+# Auto-creates .venv-datasette (datasette, datasette-mcp, datasette-vega, duckdb),
+# exports D1 -> honeypot-logs.db (+ FTS5 search index) if missing, and serves /-/mcp
 npm run datasette:mcp
 
 # Refresh honeypot-logs.db from remote D1 anytime
 npm run datasette:export
+
+# Compress honeypot-logs.db into ZSTD Parquet archives under ./archives/ via DuckDB
+npm run datasette:archive
 ```
 
-- **Web UI**: `http://127.0.0.1:8001` (includes canned queries in `datasette.yml`: `recent_harness_hits`, `top_ips`, `storage_by_ip`, `top_models`, `harness_alerts_list`)
+- **Web UI**: `http://127.0.0.1:8001` (with `datasette-vega` charts + canned queries in `datasette.yml`: `recent_harness_hits`, `full_text_search`, `top_ips`, `storage_by_ip`, `top_models`, `harness_alerts_list`)
 - **MCP Endpoint**: `http://127.0.0.1:8001/-/mcp`
 
 Add to `~/.gemini/antigravity/mcp_config.json`:

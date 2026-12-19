@@ -55,3 +55,15 @@ databases:
           FROM harness_alerts
           ORDER BY first_seen DESC
           LIMIT 100
+      full_text_search:
+        title: Full-Text Search (FTS5)
+        description: Fast FTS5 search across messages_preview, response_text, and body_text (pass ?q=term)
+        sql: |
+          SELECT r.id, r.created_at, r.ip, r.country, r.user_agent, r.model,
+                 length(r.body_text) AS body_bytes,
+                 substr(r.messages_preview, 1, 200) AS preview
+          FROM requests_fts f
+          JOIN requests r ON r.rowid = f.rowid
+          WHERE requests_fts MATCH :q
+          ORDER BY r.created_at DESC
+          LIMIT 100

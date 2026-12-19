@@ -851,10 +851,12 @@ test("datasette-mcp CLI prints help and datasette.yml defines canned queries", a
   const { execFileSync } = await import("node:child_process");
   const out = execFileSync("node", ["tools/datasette-mcp.mjs", "--help"], { encoding: "utf8" });
   assert.match(out, /--export-only/);
+  assert.match(out, /--archive/);
   assert.match(out, /--port/);
 
   const yml = fs.readFileSync(path.resolve(process.cwd(), "datasette.yml"), "utf8");
   assert.match(yml, /datasette-mcp:/);
   assert.match(yml, /canned_queries:\s*true/);
   assert.match(yml, /recent_harness_hits:/);
+  assert.match(yml, /full_text_search:/);
 });

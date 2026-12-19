@@ -24,3 +24,5 @@ tools/dump*
 *.sqlite
 *.sqlite*
 *.sqlite3
+archives/
+*.parquet

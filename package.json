@@ -14,6 +14,7 @@
     "export:inputs": "node tools/export-interesting.mjs --mode inputs --output input-logs.json",
     "sync-secrets": "node tools/sync-secrets.mjs",
     "datasette:export": "node tools/datasette-mcp.mjs --export-only",
+    "datasette:archive": "node tools/datasette-mcp.mjs --archive",
     "datasette:mcp": "node tools/datasette-mcp.mjs"
   },
   "engines": {
