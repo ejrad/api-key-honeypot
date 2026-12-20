@@ -15,7 +15,9 @@
     "sync-secrets": "node tools/sync-secrets.mjs",
     "datasette:export": "node tools/datasette-mcp.mjs --export-only",
     "datasette:archive": "node tools/datasette-mcp.mjs --archive",
-    "datasette:mcp": "node tools/datasette-mcp.mjs"
+    "datasette:mcp": "node tools/datasette-mcp.mjs",
+    "noise:check": "node tools/auto-block-noise.mjs",
+    "noise:block": "node tools/auto-block-noise.mjs --apply --purge"
   },
   "engines": {
     "node": ">=20.0.0"

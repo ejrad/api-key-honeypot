@@ -39,3 +39,9 @@ CREATE TABLE IF NOT EXISTS harness_alerts (
   user_agent TEXT,
   first_seen TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS blocked_ips (
+  ip TEXT PRIMARY KEY,
+  reason TEXT,
+  blocked_at TEXT NOT NULL
+);

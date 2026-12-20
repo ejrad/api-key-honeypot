@@ -1,6 +1,6 @@
 /**
  * Parse comma/space-separated IP blocklist from env.BLOCKED_IPS
- * (Cloudflare secret / .dev.vars — not wrangler [vars]).
+ * (Cloudflare secret / .dev.vars - not wrangler [vars]).
  * @param {string | undefined | null} raw
  * @returns {Set<string>}
  */
@@ -17,10 +17,12 @@ export function parseBlockedIps(raw) {
 /**
  * @param {string | null | undefined} ip
  * @param {string | undefined | null} blockedRaw
+ * @param {Set<string> | undefined | null} extraSet
  * @returns {boolean}
  */
-export function isIpBlocked(ip, blockedRaw) {
+export function isIpBlocked(ip, blockedRaw, extraSet = null) {
   if (!ip || ip === "unknown") return false;
+  if (extraSet && extraSet.has(ip)) return true;
   const set = parseBlockedIps(blockedRaw);
   return set.has(ip);
 }

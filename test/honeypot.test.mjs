@@ -8,6 +8,7 @@ import { buildBaitSnippets, generateFakeOpenAIKey } from "../tools/generate-bait
 import { summarizeLogs } from "../tools/analyze-logs.mjs";
 import { filterInputRows, filterInterestingRows } from "../tools/export-interesting.mjs";
 import { createDevGuiServer } from "../tools/dev-gui.mjs";
+import { evaluateNoiseCandidates } from "../tools/auto-block-noise.mjs";
 import worker from "../src/worker.js";
 
 function startTestServer(adminToken = "test-secret-token", extraOpts = {}) {
@@ -859,4 +860,74 @@ test("datasette-mcp CLI prints help and datasette.yml defines canned queries", a
   assert.match(yml, /canned_queries:\s*true/);
   assert.match(yml, /recent_harness_hits:/);
   assert.match(yml, /full_text_search:/);
+});
+
+test("Worker enforces D1 blocked_ips and auto-block-noise spares litmus & harness IPs", async () => {
+  const blockedIp = "198.51.100.200";
+  const fakeDb = {
+    prepare(sql) {
+      return {
+        async all() {
+          if (sql.includes("FROM blocked_ips")) {
+            return { results: [{ ip: blockedIp }] };
+          }
+          return { results: [] };
+        },
+        bind() {
+          return { async run() { return { success: true, meta: { changes: 0 } }; } };
+        },
+      };
+    },
+  };
+
+  const blockedCalls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    blockedCalls.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const envBlocked = {
+      DB: fakeDb,
+      ALLOWED_KEYS: "sk-proj-anykey",
+      RESPONSE_MODE: "smart",
+      BLOCKED_IP_WEBHOOK_URL: "https://discord.com/api/webhooks/999/blocked",
+    };
+    const blockedRes = await worker.fetch(
+      new Request("https://gateway.example.com/v1/models", {
+        headers: {
+          Authorization: "Bearer sk-proj-anykey",
+          "cf-connecting-ip": blockedIp,
+        },
+      }),
+      envBlocked
+    );
+    assert.equal(blockedRes.status, 403);
+    const blockedJson = await blockedRes.json();
+    assert.equal(blockedJson.error.code, "access_terminated");
+    assert.equal(blockedCalls.length, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  const candidates = evaluateNoiseCandidates(
+    [
+      // Normal litmus check (<150 reqs) -> MUST NOT block
+      { ip: "198.51.100.1", total_reqs: 45, max_blen: 120, total_body_bytes: 5400, small_reqs: 45, harness_hits: 0, stuffing_reqs: 0 },
+      // Real harness (in harness_alerts or harness_hits > 0) -> MUST NOT block
+      { ip: "198.51.100.2", total_reqs: 400, max_blen: 50000, total_body_bytes: 200000, small_reqs: 350, harness_hits: 5, stuffing_reqs: 0 },
+      { ip: "198.51.100.3", total_reqs: 250, max_blen: 400, total_body_bytes: 100000, small_reqs: 250, harness_hits: 0, stuffing_reqs: 0 },
+      // Pure noise poller (>=150 reqs, <=1500B, >=90% tiny, 0 harness) -> SHOULD block
+      { ip: "198.51.100.4", total_reqs: 500, max_blen: 120, total_body_bytes: 60000, small_reqs: 500, harness_hits: 0, stuffing_reqs: 0, sample_ua: "curl/8.5.0", sample_msg: "say ok" },
+      // Storage stuffer (>=50KB synthetic filler, 0 harness) -> SHOULD block
+      { ip: "198.51.100.5", total_reqs: 2, max_blen: 225112, total_body_bytes: 225200, small_reqs: 1, harness_hits: 0, stuffing_reqs: 1, sample_ua: "python-requests/2.32.3", sample_msg: "The quick brown fox" },
+    ],
+    new Set(["198.51.100.3"])
+  );
+
+  assert.deepEqual(
+    candidates.map((c) => c.ip),
+    ["198.51.100.4", "198.51.100.5"]
+  );
+  assert.equal(candidates[1].kind, "stuffing");
 });

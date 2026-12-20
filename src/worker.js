@@ -14,6 +14,7 @@ import {
 import { applyPromptGuard, isJailbreakPrompt } from "./prompt-guard.mjs";
 import { createRateLimiter } from "./rate-limit.mjs";
 import { buildBlockedIpResponse, isIpBlocked } from "./blocked-ips.mjs";
+import { evaluateNoiseCandidates, NOISE_STATS_SQL } from "./noise-detector.mjs";
 
 function materializeGuardResult(result, parsed, mode) {
   const reply = result._guardReply;
@@ -110,7 +111,28 @@ function setCachedPromptReply(cacheKey, text, now = Date.now()) {
 }
 const KEYS_CACHE_TTL_MS = 30_000;
 const KEYS_MISS_COOLDOWN_MS = 2_000;
+const BLOCKED_CACHE_TTL_MS = 60_000;
 let cachedD1Keys = { fetchedAt: 0, allowedKeys: [], keySet: new Set(), keyLimits: {} };
+let cachedD1Blocked = { db: null, fetchedAt: 0, ipSet: new Set() };
+
+async function loadD1BlockedIps(env) {
+  if (!env.DB) return new Set();
+  const now = Date.now();
+  if (cachedD1Blocked.db !== env.DB || now - cachedD1Blocked.fetchedAt > BLOCKED_CACHE_TTL_MS) {
+    try {
+      const { results } = await env.DB.prepare("SELECT ip FROM blocked_ips").all();
+      const ipSet = new Set();
+      for (const row of results || []) {
+        const ip = typeof row?.ip === "string" ? row.ip.trim() : "";
+        if (ip) ipSet.add(ip);
+      }
+      cachedD1Blocked = { db: env.DB, fetchedAt: now, ipSet };
+    } catch {
+      cachedD1Blocked = { ...cachedD1Blocked, db: env.DB, fetchedAt: now };
+    }
+  }
+  return cachedD1Blocked.ipSet;
+}
 
 async function loadD1Keys(env, candidateKey) {
   if (!env.DB) return { allowedKeys: [], keyLimits: {} };
@@ -384,7 +406,8 @@ export default {
 
     const headersObj = normalizeHeaders(request.headers);
     const clientIp = headersObj["cf-connecting-ip"] || headersObj["x-forwarded-for"] || "unknown";
-    if (isIpBlocked(clientIp, env.BLOCKED_IPS)) {
+    const d1BlockedSet = await loadD1BlockedIps(env);
+    if (isIpBlocked(clientIp, env.BLOCKED_IPS, d1BlockedSet)) {
       const blocked = buildBlockedIpResponse("gpt-4o");
       return new Response(blocked.body, {
         status: blocked.status,
@@ -587,5 +610,72 @@ export default {
       status: result.status,
       headers: result.headers,
     });
+  },
+  async scheduled(_event, env) {
+    if (!env.DB) return;
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS blocked_ips (ip TEXT PRIMARY KEY, reason TEXT, blocked_at TEXT NOT NULL)"
+    ).run();
+
+    const { results: stats } = await env.DB.prepare(NOISE_STATS_SQL).all();
+    let alertIps = new Set();
+    try {
+      const { results: aRows } = await env.DB.prepare(
+        "SELECT DISTINCT ip FROM harness_alerts WHERE ip IS NOT NULL"
+      ).all();
+      alertIps = new Set((aRows || []).map((r) => r.ip).filter(Boolean));
+    } catch {}
+
+    const alreadyBlocked = new Set();
+    try {
+      const { results: bRows } = await env.DB.prepare("SELECT ip FROM blocked_ips").all();
+      for (const r of bRows || []) {
+        if (r?.ip) alreadyBlocked.add(r.ip);
+      }
+    } catch {}
+
+    const candidates = evaluateNoiseCandidates(stats, alertIps).filter(
+      (c) => !alreadyBlocked.has(c.ip)
+    );
+    if (candidates.length === 0) return;
+
+    const now = new Date().toISOString();
+    for (const c of candidates) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO blocked_ips (ip, reason, blocked_at) VALUES (?, ?, ?)"
+      )
+        .bind(c.ip, c.reason, now)
+        .run();
+      await env.DB.prepare("DELETE FROM requests WHERE ip = ?").bind(c.ip).run();
+    }
+    cachedD1Blocked = { db: null, fetchedAt: 0, ipSet: new Set() };
+
+    if (env.BLOCKED_IP_WEBHOOK_URL) {
+      const lines = candidates
+        .slice(0, 15)
+        .map(
+          (c) =>
+            `• \`${c.ip}\` (${c.country || "?"}/${c.asOrg || "?"}) — ${c.reason}`
+        )
+        .join("\n");
+      try {
+        await fetch(env.BLOCKED_IP_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            embeds: [
+              {
+                title: `🛡️ Cron Auto-Blocked ${candidates.length} Abusive IP(s)`,
+                color: 0xef4444,
+                description: lines,
+                timestamp: now,
+              },
+            ],
+          }),
+        });
+      } catch (err) {
+        console.error("Failed to send cron blocked IP webhook:", err);
+      }
+    }
   },
 };
