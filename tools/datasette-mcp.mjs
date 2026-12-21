@@ -128,7 +128,7 @@ db_path, out_dir = sys.argv[1], pathlib.Path(sys.argv[2])
 con = duckdb.connect()
 con.execute("INSTALL sqlite; LOAD sqlite;")
 con.execute(f"ATTACH '{db_path.replace(chr(39), chr(39)*2)}' AS src (TYPE sqlite, READ_ONLY);")
-tables = [r[0] for r in con.execute("SELECT name FROM src.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'requests_fts%' AND name NOT LIKE '_cf_%';").fetchall()]
+tables = [r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_catalog = 'src' AND table_schema = 'main' AND table_type = 'BASE TABLE' AND table_name NOT LIKE 'sqlite_%' AND table_name NOT LIKE 'requests_fts%' AND table_name NOT LIKE '_cf_%';").fetchall()]
 total_pq = 0
 for tbl in tables:
     dest = out_dir / f"{tbl}.parquet"

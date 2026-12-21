@@ -58,12 +58,17 @@ export function evaluateNoiseCandidates(
     const harnessHits = Number(row.harness_hits || 0);
     const stuffingReqs = Number(row.stuffing_reqs || 0);
 
-    if (harnessHits > 0) continue;
-
     const smallRatio = totalReqs > 0 ? smallReqs / totalReqs : 0;
     const isPureNoise =
-      totalReqs >= minRequests && maxBlen <= maxBodyBytes && smallRatio >= minSmallRatio;
-    const isStuffer = stuffingReqs >= 1 && totalBodyBytes >= minStuffingBytes;
+      harnessHits === 0 &&
+      totalReqs >= minRequests &&
+      maxBlen <= maxBodyBytes &&
+      smallRatio >= minSmallRatio;
+    const isStuffer =
+      stuffingReqs >= 1 &&
+      totalBodyBytes >= minStuffingBytes &&
+      (harnessHits === 0 ||
+        (stuffingReqs >= 2 && totalBodyBytes >= 500_000 && stuffingReqs >= harnessHits));
 
     if (!isPureNoise && !isStuffer) continue;
 
