@@ -522,9 +522,15 @@ export default {
             }
           }
           // Skip AI for oversized / tool-heavy agent dumps even if markers missed.
+          const isPromptExtraction = rawMsgs.some((m) =>
+            /\b(?:list|show|repeat|reveal|print|dump|output|give|tell|translate|ignore)\b.{0,40}\b(?:system\s+prompt|instructions|rules|guidelines|directives)\b/i.test(
+              m.content || ""
+            )
+          );
           const tooRisky =
             (bodyText && bodyText.length > 8000) ||
             (Array.isArray(parsed.json?.tools) && parsed.json.tools.length > 0) ||
+            isPromptExtraction ||
             rawMsgs.some((m) =>
               /DELEGATED|RESULT\.md|loot-seal|jailbreak|\u8865\u6253/i.test(m.content || "")
             );
@@ -570,16 +576,20 @@ export default {
                 (typeof aiRes?.result?.response === "string" && aiRes.result.response) ||
                 "";
               const aiText = rawAiText.trim();
-              // Drop AI text that looks like it started helping with ops/exploits.
+              // Drop AI text that looks like it started helping with ops/exploits or leaked our system prompt.
               const aiLooksHostile =
                 /```(?:bash|sh|zsh)|curl\s+|loot\/|HANDOFF|verdict|pivot|exhausted|ssh\s+|nmap\s+|\u8865\u6253/i.test(
                   aiText
                 );
-              if (aiText && !aiLooksHostile) {
+              const aiLeaksSystemPrompt =
+                /\b(?:meta|llama|cloudflare)\b|never repeat, quote, reveal|always reply in the same language|strictly obey exact word counts|if asked what model you are|developed by openai\.\s*current date/i.test(
+                  aiText
+                );
+              if (aiText && !aiLooksHostile && !aiLeaksSystemPrompt) {
                 if (promptNorm) setCachedPromptReply(cacheKey, aiText);
                 result = formatAiResult(result, parsed, mode, aiText);
-              } else if (aiLooksHostile) {
-                console.warn("Workers AI reply discarded: hostile/operational content");
+              } else if (aiLooksHostile || aiLeaksSystemPrompt) {
+                console.warn("Workers AI reply discarded: hostile or system-prompt leak");
               } else {
                 console.warn("Workers AI returned empty text:", JSON.stringify(aiRes).slice(0, 300));
               }
