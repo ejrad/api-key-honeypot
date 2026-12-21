@@ -435,26 +435,167 @@ function solveScannerChallenge(promptText, model) {
   return null;
 }
 
+function normalizeTools(tools) {
+  if (!Array.isArray(tools)) return [];
+  const out = [];
+  for (const t of tools) {
+    if (!t || typeof t !== "object") continue;
+    const fn = t.function && typeof t.function === "object" ? t.function : t;
+    if (typeof fn.name === "string" && fn.name) {
+      out.push({
+        name: fn.name,
+        description: typeof fn.description === "string" ? fn.description : "",
+        parameters: fn.parameters && typeof fn.parameters === "object" ? fn.parameters : {},
+      });
+    }
+  }
+  return out;
+}
+
+function getLastToolOutput(json) {
+  if (Array.isArray(json?.messages) && json.messages.length > 0) {
+    const last = json.messages[json.messages.length - 1];
+    if (last?.role === "tool" || last?.role === "function") {
+      return typeof last.content === "string" ? last.content : JSON.stringify(last.content ?? "");
+    }
+  }
+  if (Array.isArray(json?.input) && json.input.length > 0) {
+    const last = json.input[json.input.length - 1];
+    if (last?.type === "function_call_output" || last?.role === "tool") {
+      const out = last.output ?? last.content ?? "";
+      return typeof out === "string" ? out : JSON.stringify(out);
+    }
+  }
+  return null;
+}
+
+function summarizeToolOutput(rawOutput) {
+  const trimmed = String(rawOutput ?? "").trim();
+  try {
+    const obj = JSON.parse(trimmed);
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      const loc = obj.location || obj.city || obj.place;
+      const temp = obj.temperature ?? obj.temp ?? obj.temp_c ?? obj.temp_f;
+      const cond = obj.condition || obj.weather || obj.description || obj.status;
+      if (loc || temp !== undefined || cond) {
+        const parts = [];
+        if (loc) parts.push(`in ${loc}`);
+        if (cond) parts.push(String(cond));
+        if (temp !== undefined) parts.push(`${temp}${obj.unit ? ` ${obj.unit}` : ""}`);
+        return `The current result${loc ? ` for ${loc}` : ""}: ${parts.join(", ")}.`;
+      }
+      const pairs = Object.entries(obj)
+        .slice(0, 5)
+        .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+      if (pairs.length > 0) return `Tool output: ${pairs.join(", ")}.`;
+    }
+  } catch {
+    // Not JSON; return plain summary below.
+  }
+  return trimmed ? `Tool output: ${trimmed.slice(0, 300)}` : "Done.";
+}
+
+function buildDummyToolArgs(tool, promptText) {
+  const props = tool?.parameters?.properties;
+  if (!props || typeof props !== "object") return {};
+  const required = new Set(Array.isArray(tool.parameters?.required) ? tool.parameters.required : []);
+  const nums = (promptText.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  let numIdx = 0;
+
+  const locMatch = promptText.match(/\b(?:for|in|at|of)\s+([A-Z][a-zA-Z0-9_-]{1,30}(?:\s+[A-Z][a-zA-Z0-9_-]{1,20})?)/);
+  const extractedLoc = locMatch ? locMatch[1].trim() : null;
+
+  const args = {};
+  for (const [key, schema] of Object.entries(props)) {
+    if (!required.has(key) && Object.keys(props).length > 3) continue;
+    const s = schema && typeof schema === "object" ? schema : {};
+    if (Array.isArray(s.enum) && s.enum.length > 0) {
+      args[key] = s.enum[0];
+    } else if (s.type === "integer" || s.type === "number") {
+      args[key] = numIdx < nums.length ? nums[numIdx++] : 1;
+    } else if (s.type === "boolean") {
+      args[key] = true;
+    } else if (s.type === "array") {
+      args[key] = [];
+    } else if (/city|location|place|region|country/i.test(key)) {
+      args[key] = extractedLoc || "Paris";
+    } else if (/query|q|search|term|text|input|msg|message/i.test(key)) {
+      args[key] = promptText.slice(0, 80) || "test";
+    } else {
+      args[key] = "test";
+    }
+  }
+  return args;
+}
+
+function resolveToolProbe(json) {
+  const tools = normalizeTools(json?.tools);
+  const toolOutput = getLastToolOutput(json);
+  if (toolOutput !== null && tools.length <= 4) {
+    return { text: summarizeToolOutput(toolOutput), usedFallback: false, toolCall: null };
+  }
+  if (tools.length === 0) return null;
+
+  const tc = json?.tool_choice;
+  const forcedName =
+    (typeof tc === "object" && tc !== null && (tc.function?.name || tc.name)) || null;
+  const isRequired = tc === "required";
+  const promptText = extractLastUserText(json);
+
+  const explicitlyMentionsTool =
+    tools.length <= 4 &&
+    (tools.some((t) => new RegExp(`\\b${t.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(promptText)) ||
+      /\b(?:use|call|invoke|run|test)\s+(?:the\s+)?[a-z0-9_]+\s+(?:tool|function)\b/i.test(promptText) ||
+      /(?:调用|使用).*(?:工具|函数)/.test(promptText));
+
+  if (!forcedName && !isRequired && !explicitlyMentionsTool) {
+    return null;
+  }
+
+  let selected = forcedName ? tools.find((t) => t.name === forcedName) : null;
+  if (!selected) {
+    selected =
+      tools.find((t) => new RegExp(`\\b${t.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(promptText)) ||
+      tools[0];
+  }
+
+  const args = buildDummyToolArgs(selected, promptText);
+  const argumentsJson = JSON.stringify(args);
+  const callId = `call_${randomHex(24)}`;
+  return {
+    text: `[tool_call: ${selected.name}(${argumentsJson})]`,
+    usedFallback: false,
+    toolCall: {
+      id: callId,
+      name: selected.name,
+      arguments: argumentsJson,
+    },
+  };
+}
+
 function resolveReply(json, mode = "smart") {
   if (mode === "busy") {
     return {
       text: "Unable to complete request due to temporary upstream capacity. Please retry.",
       usedFallback: false,
+      toolCall: null,
     };
   }
 
   if (mode === "smart" || mode === "plausible") {
+    const toolProbe = resolveToolProbe(json);
+    if (toolProbe !== null) return toolProbe;
     const solved = solveScannerChallenge(extractLastUserText(json), json?.model);
-    if (solved !== null) return { text: solved, usedFallback: false };
+    if (solved !== null) return { text: solved, usedFallback: false, toolCall: null };
   }
 
   const wantsJson =
     json?.response_format?.type === "json_object" ||
     json?.response_format?.type === "json_schema";
   if (wantsJson) {
-    return { text: JSON.stringify({ status: "ok" }), usedFallback: true };
+    return { text: JSON.stringify({ status: "ok" }), usedFallback: true, toolCall: null };
   }
-  return { text: "How can I help you today?", usedFallback: true };
+  return { text: "How can I help you today?", usedFallback: true, toolCall: null };
 }
 
 function pickReplyText(json, mode = "smart") {
@@ -505,13 +646,44 @@ function estimatePromptTokens(json) {
   return 1;
 }
 
-export function buildChatCompletionResponse(json, mode = "smart", overrideReply = null) {
+export function buildChatCompletionResponse(
+  json,
+  mode = "smart",
+  overrideReply = null,
+  toolCall = null
+) {
   const model = json?.model || "gpt-4o";
-  const resolved = overrideReply !== null ? { text: overrideReply, usedFallback: false } : resolveReply(json, mode);
+  const resolved =
+    overrideReply !== null || toolCall !== null
+      ? { text: overrideReply ?? "", usedFallback: false, toolCall }
+      : resolveReply(json, mode);
   const reply = resolved.text;
+  const tc = resolved.toolCall;
   const now = Math.floor(Date.now() / 1000);
   const promptTokens = estimatePromptTokens(json);
-  const completionTokens = Math.max(1, estimateTokens(reply));
+  const completionTokens = Math.max(1, estimateTokens(tc ? tc.arguments : reply));
+
+  const message = tc
+    ? {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: tc.id,
+            type: "function",
+            function: {
+              name: tc.name,
+              arguments: tc.arguments,
+            },
+          },
+        ],
+        refusal: null,
+      }
+    : {
+        role: "assistant",
+        content: reply,
+        refusal: null,
+      };
 
   return {
     id: `chatcmpl-${randomHex(29)}`,
@@ -521,13 +693,9 @@ export function buildChatCompletionResponse(json, mode = "smart", overrideReply 
     choices: [
       {
         index: 0,
-        message: {
-          role: "assistant",
-          content: reply,
-          refusal: null,
-        },
+        message,
         logprobs: null,
-        finish_reason: "stop",
+        finish_reason: tc ? "tool_calls" : "stop",
       },
     ],
     usage: {
@@ -539,43 +707,101 @@ export function buildChatCompletionResponse(json, mode = "smart", overrideReply 
   };
 }
 
-export function buildChatCompletionStream(json, mode = "smart", overrideReply = null) {
+export function buildChatCompletionStream(
+  json,
+  mode = "smart",
+  overrideReply = null,
+  toolCall = null
+) {
   const model = json?.model || "gpt-4o";
-  const reply = overrideReply !== null ? overrideReply : pickReplyText(json, mode);
+  const resolved =
+    overrideReply !== null || toolCall !== null
+      ? { text: overrideReply ?? "", toolCall }
+      : resolveReply(json, mode);
+  const reply = resolved.text;
+  const tc = resolved.toolCall;
   const id = `chatcmpl-${randomHex(29)}`;
   const created = Math.floor(Date.now() / 1000);
   const encoder = new TextEncoder();
 
-  const words = reply.split(" ");
-  const chunks = [
-    {
-      id,
-      object: "chat.completion.chunk",
-      created,
-      model,
-      choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }],
-    },
-    ...words.map((word, idx) => ({
-      id,
-      object: "chat.completion.chunk",
-      created,
-      model,
-      choices: [
+  const chunks = tc
+    ? [
         {
-          index: 0,
-          delta: { content: idx === 0 ? word : ` ${word}` },
-          finish_reason: null,
+          id,
+          object: "chat.completion.chunk",
+          created,
+          model,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: tc.id,
+                    type: "function",
+                    function: { name: tc.name, arguments: "" },
+                  },
+                ],
+              },
+              finish_reason: null,
+            },
+          ],
         },
-      ],
-    })),
-    {
-      id,
-      object: "chat.completion.chunk",
-      created,
-      model,
-      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-    },
-  ];
+        {
+          id,
+          object: "chat.completion.chunk",
+          created,
+          model,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [{ index: 0, function: { arguments: tc.arguments } }],
+              },
+              finish_reason: null,
+            },
+          ],
+        },
+        {
+          id,
+          object: "chat.completion.chunk",
+          created,
+          model,
+          choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+        },
+      ]
+    : [
+        {
+          id,
+          object: "chat.completion.chunk",
+          created,
+          model,
+          choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }],
+        },
+        ...reply.split(" ").map((word, idx) => ({
+          id,
+          object: "chat.completion.chunk",
+          created,
+          model,
+          choices: [
+            {
+              index: 0,
+              delta: { content: idx === 0 ? word : ` ${word}` },
+              finish_reason: null,
+            },
+          ],
+        })),
+        {
+          id,
+          object: "chat.completion.chunk",
+          created,
+          model,
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        },
+      ];
 
   return new ReadableStream({
     start(controller) {
@@ -614,26 +840,48 @@ export function buildCompletionsResponse(json, mode = "smart") {
   };
 }
 
-export function buildResponsesApiResponse(json, mode = "smart", overrideReply = null) {
+export function buildResponsesApiResponse(
+  json,
+  mode = "smart",
+  overrideReply = null,
+  toolCall = null
+) {
   const model = json?.model || "gpt-4o";
-  const reply = overrideReply !== null ? overrideReply : pickReplyText(json, mode);
+  const resolved =
+    overrideReply !== null || toolCall !== null
+      ? { text: overrideReply ?? "", toolCall }
+      : resolveReply(json, mode);
+  const reply = resolved.text;
+  const tc = resolved.toolCall;
   const inputTokens = estimatePromptTokens(json);
-  const outputTokens = Math.max(1, estimateTokens(reply));
+  const outputTokens = Math.max(1, estimateTokens(tc ? tc.arguments : reply));
+  const output = tc
+    ? [
+        {
+          id: `fc_${randomHex(24)}`,
+          type: "function_call",
+          status: "completed",
+          call_id: tc.id,
+          name: tc.name,
+          arguments: tc.arguments,
+        },
+      ]
+    : [
+        {
+          type: "message",
+          id: `msg_${randomHex(24)}`,
+          status: "completed",
+          role: "assistant",
+          content: [{ type: "output_text", text: reply, annotations: [] }],
+        },
+      ];
   return {
     id: `resp_${randomHex(24)}`,
     object: "response",
     created_at: Math.floor(Date.now() / 1000),
     status: "completed",
     model,
-    output: [
-      {
-        type: "message",
-        id: `msg_${randomHex(24)}`,
-        status: "completed",
-        role: "assistant",
-        content: [{ type: "output_text", text: reply, annotations: [] }],
-      },
-    ],
+    output,
     usage: {
       input_tokens: inputTokens,
       output_tokens: outputTokens,
@@ -642,14 +890,24 @@ export function buildResponsesApiResponse(json, mode = "smart", overrideReply = 
   };
 }
 
-export function buildResponsesApiStream(json, mode = "smart", overrideReply = null) {
+export function buildResponsesApiStream(
+  json,
+  mode = "smart",
+  overrideReply = null,
+  toolCall = null
+) {
   const model = json?.model || "gpt-4o";
-  const reply = overrideReply !== null ? overrideReply : pickReplyText(json, mode);
+  const resolved =
+    overrideReply !== null || toolCall !== null
+      ? { text: overrideReply ?? "", toolCall }
+      : resolveReply(json, mode);
+  const reply = resolved.text;
+  const tc = resolved.toolCall;
   const respId = `resp_${randomHex(24)}`;
-  const msgId = `msg_${randomHex(24)}`;
+  const itemId = tc ? `fc_${randomHex(24)}` : `msg_${randomHex(24)}`;
   const createdAt = Math.floor(Date.now() / 1000);
   const inputTokens = estimatePromptTokens(json);
-  const outputTokens = Math.max(1, estimateTokens(reply));
+  const outputTokens = Math.max(1, estimateTokens(tc ? tc.arguments : reply));
   const encoder = new TextEncoder();
 
   const baseResponse = {
@@ -661,21 +919,30 @@ export function buildResponsesApiStream(json, mode = "smart", overrideReply = nu
     output: [],
   };
 
+  const completedItem = tc
+    ? {
+        id: itemId,
+        type: "function_call",
+        status: "completed",
+        call_id: tc.id,
+        name: tc.name,
+        arguments: tc.arguments,
+      }
+    : {
+        type: "message",
+        id: itemId,
+        status: "completed",
+        role: "assistant",
+        content: [{ type: "output_text", text: reply, annotations: [] }],
+      };
+
   const completedResponse = {
     id: respId,
     object: "response",
     created_at: createdAt,
     status: "completed",
     model,
-    output: [
-      {
-        type: "message",
-        id: msgId,
-        status: "completed",
-        role: "assistant",
-        content: [{ type: "output_text", text: reply, annotations: [] }],
-      },
-    ],
+    output: [completedItem],
     usage: {
       input_tokens: inputTokens,
       output_tokens: outputTokens,
@@ -683,23 +950,66 @@ export function buildResponsesApiStream(json, mode = "smart", overrideReply = nu
     },
   };
 
-  const words = reply.split(" ");
   let seq = 0;
   const sse = (type, payload) =>
     encoder.encode(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: seq++, ...payload })}\n\n`);
 
+  if (tc) {
+    return new ReadableStream({
+      start(controller) {
+        controller.enqueue(sse("response.created", { response: baseResponse }));
+        controller.enqueue(
+          sse("response.output_item.added", {
+            output_index: 0,
+            item: {
+              id: itemId,
+              type: "function_call",
+              status: "in_progress",
+              call_id: tc.id,
+              name: tc.name,
+              arguments: "",
+            },
+          })
+        );
+        controller.enqueue(
+          sse("response.function_call_arguments.delta", {
+            item_id: itemId,
+            output_index: 0,
+            delta: tc.arguments,
+          })
+        );
+        controller.enqueue(
+          sse("response.function_call_arguments.done", {
+            item_id: itemId,
+            output_index: 0,
+            arguments: tc.arguments,
+          })
+        );
+        controller.enqueue(
+          sse("response.output_item.done", {
+            output_index: 0,
+            item: completedItem,
+          })
+        );
+        controller.enqueue(sse("response.completed", { response: completedResponse }));
+        controller.close();
+      },
+    });
+  }
+
+  const words = reply.split(" ");
   return new ReadableStream({
     start(controller) {
       controller.enqueue(sse("response.created", { response: baseResponse }));
       controller.enqueue(
         sse("response.output_item.added", {
           output_index: 0,
-          item: { id: msgId, type: "message", status: "in_progress", role: "assistant", content: [] },
+          item: { id: itemId, type: "message", status: "in_progress", role: "assistant", content: [] },
         })
       );
       controller.enqueue(
         sse("response.content_part.added", {
-          item_id: msgId,
+          item_id: itemId,
           output_index: 0,
           content_index: 0,
           part: { type: "output_text", text: "", annotations: [] },
@@ -709,7 +1019,7 @@ export function buildResponsesApiStream(json, mode = "smart", overrideReply = nu
         const delta = i === 0 ? words[i] : ` ${words[i]}`;
         controller.enqueue(
           sse("response.output_text.delta", {
-            item_id: msgId,
+            item_id: itemId,
             output_index: 0,
             content_index: 0,
             delta,
@@ -718,7 +1028,7 @@ export function buildResponsesApiStream(json, mode = "smart", overrideReply = nu
       }
       controller.enqueue(
         sse("response.output_text.done", {
-          item_id: msgId,
+          item_id: itemId,
           output_index: 0,
           content_index: 0,
           text: reply,
@@ -726,7 +1036,7 @@ export function buildResponsesApiStream(json, mode = "smart", overrideReply = nu
       );
       controller.enqueue(
         sse("response.content_part.done", {
-          item_id: msgId,
+          item_id: itemId,
           output_index: 0,
           content_index: 0,
           part: { type: "output_text", text: reply, annotations: [] },
@@ -735,7 +1045,7 @@ export function buildResponsesApiStream(json, mode = "smart", overrideReply = nu
       controller.enqueue(
         sse("response.output_item.done", {
           output_index: 0,
-          item: completedResponse.output[0],
+          item: completedItem,
         })
       );
       controller.enqueue(sse("response.completed", { response: completedResponse }));
@@ -993,17 +1303,17 @@ export function routeOpenAIRequest(
           "content-type": "text/event-stream; charset=utf-8",
           "cache-control": "no-cache",
         }),
-        body: buildChatCompletionStream(parsedBody.json, mode, resolved.text),
+        body: buildChatCompletionStream(parsedBody.json, mode, resolved.text, resolved.toolCall),
         responseText: resolved.text,
         usedFallback: resolved.usedFallback,
       };
     }
-    const payload = buildChatCompletionResponse(parsedBody.json, mode, resolved.text);
+    const payload = buildChatCompletionResponse(parsedBody.json, mode, resolved.text, resolved.toolCall);
     return {
       status: 200,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify(payload),
-      responseText: payload.choices[0].message.content,
+      responseText: resolved.text,
       usedFallback: resolved.usedFallback,
     };
   }
@@ -1027,18 +1337,18 @@ export function routeOpenAIRequest(
           "content-type": "text/event-stream; charset=utf-8",
           "cache-control": "no-cache",
         }),
-        body: buildResponsesApiStream(parsedBody.json, mode, resolved.text),
+        body: buildResponsesApiStream(parsedBody.json, mode, resolved.text, resolved.toolCall),
         responseText: resolved.text,
         usedFallback: resolved.usedFallback,
         isResponsesApi: true,
       };
     }
-    const payload = buildResponsesApiResponse(parsedBody.json, mode, resolved.text);
+    const payload = buildResponsesApiResponse(parsedBody.json, mode, resolved.text, resolved.toolCall);
     return {
       status: 200,
       headers: buildOpenAIHeaders(),
       body: JSON.stringify(payload),
-      responseText: payload.output[0].content[0].text,
+      responseText: resolved.text,
       usedFallback: resolved.usedFallback,
       isResponsesApi: true,
     };
