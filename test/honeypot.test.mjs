@@ -931,3 +931,126 @@ test("Worker enforces D1 blocked_ips and auto-block-noise spares litmus & harnes
   );
   assert.equal(candidates[1].kind, "stuffing");
 });
+
+test("Harness requests with large context, tools, and Persian prompts pass without English fallback", async () => {
+  const key = "sk-proj-zcode-harness-test";
+  const aiSeenPrompts = [];
+  const envWithAi = {
+    RESPONSE_MODE: "smart",
+    ALLOWED_KEYS: key,
+    AI: {
+      async run(_model, opts) {
+        aiSeenPrompts.push(opts.messages);
+        return { response: "سلام! من یک دستیار هوش مصنوعی هستم." };
+      },
+    },
+  };
+
+  // 1. Large system + <system-reminder> + 98 tools + stream_options.include_usage + Persian user prompt
+  const bigTools = Array.from({ length: 98 }, (_, i) => ({
+    type: "function",
+    function: { name: `tool_${i}`, parameters: { type: "object", properties: {} } },
+  }));
+  const harnessReq = new Request("https://gateway.example.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${key}`,
+      "cf-connecting-ip": "198.51.100.77",
+      "user-agent": "ZCode/4.2.1 ai-sdk/provider-utils/4.0.39 runtime/node.js/24",
+    },
+    body: JSON.stringify({
+      model: "gpt-6.3-astra",
+      stream: true,
+      stream_options: { include_usage: true },
+      tools: bigTools,
+      tool_choice: "auto",
+      messages: [
+        { role: "system", content: "You are ZCode. " + "x".repeat(12000) },
+        { role: "user", content: "<system-reminder>\nAGENTS.md\n" + "y".repeat(15000) + "\n</system-reminder>" },
+        { role: "user", content: "لطفاً یک تابع ساده پایتون برای معکوس کردن رشته بنویس" },
+        { role: "system", content: "SessionStart hook: " + "z".repeat(15000) },
+      ],
+    }),
+  });
+
+  const streamRes = await worker.fetch(harnessReq, envWithAi);
+  assert.equal(streamRes.status, 200);
+  assert.equal(aiSeenPrompts.length, 1);
+  // Only the clean user prompt is forwarded to Workers AI, not the 42KB harness dump
+  assert.equal(aiSeenPrompts[0].length, 2);
+  assert.equal(aiSeenPrompts[0][1].content, "لطفاً یک تابع ساده پایتون برای معکوس کردن رشته بنویس");
+  const sseText = await streamRes.text();
+  assert.match(sseText, /سلام!/);
+  assert.match(sseText, /"usage":\{"prompt_tokens":/);
+  assert.match(sseText, /data: \[DONE\]/);
+
+  // 2. Memory extraction subagent prompt -> deterministic "Nothing to save."
+  const memRes = await worker.fetch(
+    new Request("https://gateway.example.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${key}`,
+        "cf-connecting-ip": "198.51.100.78",
+      },
+      body: JSON.stringify({
+        model: "gpt-6.3-astra",
+        tools: bigTools,
+        messages: [
+          { role: "user", content: "سلام" },
+          { role: "assistant", content: "سلام!" },
+          {
+            role: "user",
+            content:
+              "You are now acting as the memory extraction subagent. Analyze the most recent ~2 messages above.\nIf nothing is worth saving, output only 'Nothing to save.' Do not explain why.",
+          },
+        ],
+      }),
+    }),
+    envWithAi
+  );
+  assert.equal(memRes.status, 200);
+  const memJson = await memRes.json();
+  assert.equal(memJson.choices[0].message.content, "Nothing to save.");
+
+  // 3. Offline / no-AI fallback for Persian greeting & Persian prompt -> must reply in Persian
+  const envNoAi = { RESPONSE_MODE: "smart", ALLOWED_KEYS: key };
+  const faGreeting = await worker.fetch(
+    new Request("https://gateway.example.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${key}`,
+        "cf-connecting-ip": "198.51.100.79",
+      },
+      body: JSON.stringify({
+        model: "gpt-6.3-astra",
+        messages: [{ role: "user", content: "سلام" }],
+      }),
+    }),
+    envNoAi
+  );
+  const faGreetingJson = await faGreeting.json();
+  assert.match(faGreetingJson.choices[0].message.content, /[\u0600-\u06FF]/);
+  assert.doesNotMatch(faGreetingJson.choices[0].message.content, /How can I help you today/);
+
+  const faIntro = await worker.fetch(
+    new Request("https://gateway.example.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${key}`,
+        "cf-connecting-ip": "198.51.100.79",
+      },
+      body: JSON.stringify({
+        model: "gpt-6.3-astra",
+        messages: [{ role: "user", content: "میگم فارسی صحبت کن" }],
+      }),
+    }),
+    envNoAi
+  );
+  const faIntroJson = await faIntro.json();
+  assert.match(faIntroJson.choices[0].message.content, /[\u0600-\u06FF]/);
+  assert.doesNotMatch(faIntroJson.choices[0].message.content, /How can I help you today/);
+});

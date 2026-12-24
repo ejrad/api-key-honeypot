@@ -88,12 +88,11 @@ function exportD1ToSqlite(dbPath) {
   console.log(`Building SQLite database + FTS5 index at ${dbPath}...`);
 
   const pyImport = `
-import os, sqlite3, sys
+import os, sqlite3, subprocess, sys
 sql_path, tmp_db, final_db = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(sql_path, "r", encoding="utf-8", errors="replace") as f:
-    sql_text = f.read()
+with open(sql_path, "rb") as f:
+    subprocess.run(["sqlite3", tmp_db], stdin=f, check=True)
 conn = sqlite3.connect(tmp_db)
-conn.executescript(sql_text)
 conn.execute("""
 CREATE VIRTUAL TABLE IF NOT EXISTS requests_fts USING fts5(
   messages_preview,

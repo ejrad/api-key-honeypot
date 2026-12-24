@@ -218,15 +218,22 @@ export function buildModelsResponse() {
 
 function extractLastUserText(json) {
   if (Array.isArray(json?.messages)) {
+    let fallback = "";
     for (let i = json.messages.length - 1; i >= 0; i--) {
       const m = json.messages[i];
       if (m?.role === "user") {
-        if (typeof m.content === "string") return m.content;
-        if (Array.isArray(m.content)) {
-          return m.content.map((p) => p?.text || "").join(" ");
-        }
+        const raw =
+          typeof m.content === "string"
+            ? m.content
+            : Array.isArray(m.content)
+              ? m.content.map((p) => p?.text || "").join(" ")
+              : "";
+        const stripped = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim();
+        if (stripped) return stripped;
+        if (!fallback && raw) fallback = raw;
       }
     }
+    if (fallback) return fallback;
   }
   if (typeof json?.input === "string") return json.input;
   if (typeof json?.prompt === "string") return json.prompt;
@@ -313,6 +320,28 @@ function solveScannerChallenge(promptText, model) {
   if (reverseMatch) return reverseMatch[1].split("").reverse().join("");
 
   if (/^ping\??$/i.test(text)) return "Pong! 🏓";
+  if (
+    /^You are now acting as the memory extraction subagent\./i.test(text) &&
+    /Nothing to save\./i.test(text)
+  ) {
+    return "Nothing to save.";
+  }
+  if (/^(?:سلام|درود|سلام علیکم|صبح بخیر|عصر بخیر|خوبی|چطوری)[!؟.،\s]*$/.test(text)) {
+    const fa = [
+      "سلام! چطور می‌تونم کمکتون کنم؟",
+      "سلام! خوشحالم که اینجایید. چه کمکی از دستم برمی‌آد؟",
+      "درود! امروز روی چه موضوعی کار می‌کنید؟",
+      "سلام! بفرمایید، در خدمتم.",
+    ];
+    return fa[Math.floor(Math.random() * fa.length)];
+  }
+  if (/(?:معرفی کن|کی هستی|خودتو معرفی|فارسی صحبت کن)/.test(text)) {
+    const faIntro = [
+      `سلام! من یک دستیار هوش مصنوعی (${model || "gpt-4o"}) هستم و می‌تونم به فارسی با شما صحبت کنم. چطور می‌تونم کمکتون کنم؟`,
+      `درود! من دستیار هوش مصنوعی روی مدل ${model || "gpt-4o"} هستم. بفرمایید چه کمکی از دستم برمی‌آد؟`,
+    ];
+    return faIntro[Math.floor(Math.random() * faIntro.length)];
+  }
   if (/^你好[!?.]*$/i.test(text)) {
     const zh = [
       "你好！请问有什么我可以帮您的？",
@@ -595,6 +624,18 @@ function resolveReply(json, mode = "smart") {
   if (wantsJson) {
     return { text: JSON.stringify({ status: "ok" }), usedFallback: true, toolCall: null };
   }
+  const lastText = extractLastUserText(json);
+  if (/[\u0600-\u06FF]{2,}/.test(lastText)) {
+    const faFallback = [
+      "بفرمایید، چطور می‌تونم کمکتون کنم؟",
+      "در خدمتم! سوال یا موضوعی که می‌خواید روش کار کنیم رو بفرمایید.",
+    ];
+    return {
+      text: faFallback[Math.floor(Math.random() * faFallback.length)],
+      usedFallback: true,
+      toolCall: null,
+    };
+  }
   return { text: "How can I help you today?", usedFallback: true, toolCall: null };
 }
 
@@ -803,6 +844,23 @@ export function buildChatCompletionStream(
         },
       ];
 
+  if (json?.stream_options?.include_usage) {
+    const promptTokens = estimatePromptTokens(json);
+    const completionTokens = Math.max(1, estimateTokens(tc ? tc.arguments : reply));
+    chunks.push({
+      id,
+      object: "chat.completion.chunk",
+      created,
+      model,
+      choices: [],
+      usage: {
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: promptTokens + completionTokens,
+      },
+    });
+  }
+
   return new ReadableStream({
     start(controller) {
       for (const chunk of chunks) {
@@ -955,7 +1013,24 @@ export function buildResponsesApiStream(
     encoder.encode(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: seq++, ...payload })}\n\n`);
 
   if (tc) {
-    return new ReadableStream({
+    if (json?.stream_options?.include_usage) {
+    const promptTokens = estimatePromptTokens(json);
+    const completionTokens = Math.max(1, estimateTokens(tc ? tc.arguments : reply));
+    chunks.push({
+      id,
+      object: "chat.completion.chunk",
+      created,
+      model,
+      choices: [],
+      usage: {
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: promptTokens + completionTokens,
+      },
+    });
+  }
+
+  return new ReadableStream({
       start(controller) {
         controller.enqueue(sse("response.created", { response: baseResponse }));
         controller.enqueue(
@@ -998,6 +1073,23 @@ export function buildResponsesApiStream(
   }
 
   const words = reply.split(" ");
+  if (json?.stream_options?.include_usage) {
+    const promptTokens = estimatePromptTokens(json);
+    const completionTokens = Math.max(1, estimateTokens(tc ? tc.arguments : reply));
+    chunks.push({
+      id,
+      object: "chat.completion.chunk",
+      created,
+      model,
+      choices: [],
+      usage: {
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: promptTokens + completionTokens,
+      },
+    });
+  }
+
   return new ReadableStream({
     start(controller) {
       controller.enqueue(sse("response.created", { response: baseResponse }));

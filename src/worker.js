@@ -496,13 +496,27 @@ export default {
           // Only the last short user turn is used for plausible small talk.
           if (hasChatMessages) {
             const users = parsed.json.messages.filter((m) => m?.role === "user");
-            const last = users[users.length - 1];
-            if (last) {
-              const content =
+            let chosen = null;
+            for (let i = users.length - 1; i >= 0; i--) {
+              const raw =
+                typeof users[i].content === "string"
+                  ? users[i].content
+                  : JSON.stringify(users[i].content ?? "");
+              const stripped = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim();
+              if (stripped) {
+                chosen = stripped;
+                break;
+              }
+            }
+            if (!chosen && users.length > 0) {
+              const last = users[users.length - 1];
+              chosen =
                 typeof last.content === "string"
                   ? last.content
                   : JSON.stringify(last.content ?? "");
-              rawMsgs.push({ role: "user", content: content.slice(0, 1500) });
+            }
+            if (chosen) {
+              rawMsgs.push({ role: "user", content: chosen.slice(0, 1500) });
             }
           } else if (typeof parsed.json?.input === "string") {
             rawMsgs.push({ role: "user", content: parsed.json.input.slice(0, 1500) });
@@ -521,15 +535,14 @@ export default {
               rawMsgs.push({ role: "user", content: content.slice(0, 1500) });
             }
           }
-          // Skip AI for oversized / tool-heavy agent dumps even if markers missed.
+          // Prompt guard already screened the full bodyText; only skip AI if the
+          // extracted user turn itself is a prompt-extraction or jailbreak attempt.
           const isPromptExtraction = rawMsgs.some((m) =>
             /\b(?:list|show|repeat|reveal|print|dump|output|give|tell|translate|ignore)\b.{0,40}\b(?:system\s+prompt|instructions|rules|guidelines|directives)\b/i.test(
               m.content || ""
             )
           );
           const tooRisky =
-            (bodyText && bodyText.length > 8000) ||
-            (Array.isArray(parsed.json?.tools) && parsed.json.tools.length > 0) ||
             isPromptExtraction ||
             rawMsgs.some((m) =>
               /DELEGATED|RESULT\.md|loot-seal|jailbreak|\u8865\u6253/i.test(m.content || "")
@@ -627,7 +640,15 @@ export default {
       "CREATE TABLE IF NOT EXISTS blocked_ips (ip TEXT PRIMARY KEY, reason TEXT, blocked_at TEXT NOT NULL)"
     ).run();
 
-    const { results: stats } = await env.DB.prepare(NOISE_STATS_SQL).all();
+    let stats = [];
+    try {
+      const res = await env.DB.prepare(NOISE_STATS_SQL).all();
+      stats = res?.results || [];
+    } catch (err) {
+      console.error("Cron NOISE_STATS_SQL failed:", err);
+      return;
+    }
+
     let alertIps = new Set();
     try {
       const { results: aRows } = await env.DB.prepare(
@@ -647,18 +668,41 @@ export default {
     const candidates = evaluateNoiseCandidates(stats, alertIps).filter(
       (c) => !alreadyBlocked.has(c.ip)
     );
-    if (candidates.length === 0) return;
 
     const now = new Date().toISOString();
-    for (const c of candidates) {
-      await env.DB.prepare(
-        "INSERT OR IGNORE INTO blocked_ips (ip, reason, blocked_at) VALUES (?, ?, ?)"
-      )
-        .bind(c.ip, c.reason, now)
-        .run();
-      await env.DB.prepare("DELETE FROM requests WHERE ip = ?").bind(c.ip).run();
+    if (candidates.length > 0) {
+      for (const c of candidates) {
+        try {
+          await env.DB.prepare(
+            "INSERT OR IGNORE INTO blocked_ips (ip, reason, blocked_at) VALUES (?, ?, ?)"
+          )
+            .bind(c.ip, c.reason, now)
+            .run();
+        } catch (err) {
+          console.error("Cron insert blocked_ips failed:", c.ip, err);
+        }
+      }
+      cachedD1Blocked = { db: null, fetchedAt: 0, ipSet: new Set() };
     }
-    cachedD1Blocked = { db: null, fetchedAt: 0, ipSet: new Set() };
+
+    // Chunked purge for newly blocked and previously blocked IPs so large backlogs never time out the cron
+    const purgeIps = [...new Set([...candidates.map((c) => c.ip), ...alreadyBlocked])];
+    for (const ip of purgeIps.slice(0, 12)) {
+      try {
+        for (let i = 0; i < 4; i++) {
+          const del = await env.DB.prepare(
+            "DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE ip = ? LIMIT 250)"
+          )
+            .bind(ip)
+            .run();
+          if (!del?.meta?.changes || del.meta.changes < 250) break;
+        }
+      } catch (err) {
+        console.error("Cron chunked purge failed:", ip, err);
+      }
+    }
+
+    if (candidates.length === 0) return;
 
     if (env.BLOCKED_IP_WEBHOOK_URL) {
       const lines = candidates

@@ -8,28 +8,38 @@ SELECT
   SUM(COALESCE(length(body_text), 0)) AS total_body_bytes,
   SUM(CASE WHEN COALESCE(length(body_text), 0) <= 600 THEN 1 ELSE 0 END) AS small_reqs,
   SUM(CASE
-    WHEN body_text LIKE '%<environment_context>%'
-      OR body_text LIKE '%<system-reminder>%'
-      OR body_text LIKE '%<project_instructions>%'
-      OR body_text LIKE '%<antigem-expansion%'
-      OR body_text LIKE '%<ide-context>%'
-      OR body_text LIKE '%Context handoff%'
-      OR body_text LIKE '%DELEGATED EXECUTOR%'
-      OR body_text LIKE '%"tools":%'
+    WHEN messages_preview LIKE '%<environment_context>%'
+      OR messages_preview LIKE '%<system-reminder>%'
+      OR messages_preview LIKE '%<project_instructions>%'
+      OR messages_preview LIKE '%<antigem-expansion%'
+      OR messages_preview LIKE '%<ide-context>%'
+      OR messages_preview LIKE '%Context handoff%'
+      OR messages_preview LIKE '%DELEGATED EXECUTOR%'
+      OR messages_preview LIKE '%"tools":%'
     THEN 1 ELSE 0
   END) AS harness_hits,
   SUM(CASE
-    WHEN body_text LIKE '%The quick brown fox%'
-      OR body_text LIKE '%hello hello hello%'
-      OR body_text LIKE '%hi hi hi hi%'
-      OR body_text LIKE '%word0 word1%'
-      OR body_text LIKE '%DOCUMENT: echo. foxtrot%'
-      OR body_text LIKE '%xxxxxxxxxxxxxxxxxxxx%'
+    WHEN messages_preview LIKE '%The quick brown fox%'
+      OR messages_preview LIKE '%hello hello hello%'
+      OR messages_preview LIKE '%hi hi hi hi%'
+      OR messages_preview LIKE '%word0 word1%'
+      OR messages_preview LIKE '%DOCUMENT: echo. foxtrot%'
+      OR messages_preview LIKE '%xxxxxxxxxxxxxxxxxxxx%'
+      OR messages_preview LIKE '%Routine metering probe%'
+      OR (
+        COALESCE(length(body_text), 0) >= 5000
+        AND length(messages_preview) >= 120
+        AND (
+          length(replace(substr(messages_preview, 8, 180), substr(messages_preview, 12, 5), '')) <= 40
+          OR length(replace(substr(messages_preview, 8, 180), substr(messages_preview, 12, 8), '')) <= 40
+        )
+      )
     THEN 1 ELSE 0
   END) AS stuffing_reqs,
   MAX(user_agent) AS sample_ua,
   MAX(substr(messages_preview, 1, 100)) AS sample_msg
 FROM requests
+WHERE created_at >= datetime('now', '-72 hours')
 GROUP BY ip
 HAVING total_reqs >= 150 OR stuffing_reqs >= 1
 ORDER BY total_reqs DESC;
@@ -62,8 +72,7 @@ export function evaluateNoiseCandidates(
     const isPureNoise =
       harnessHits === 0 &&
       totalReqs >= minRequests &&
-      maxBlen <= maxBodyBytes &&
-      smallRatio >= minSmallRatio;
+      ((maxBlen <= maxBodyBytes && smallRatio >= minSmallRatio) || smallRatio >= 0.98);
     const isStuffer =
       stuffingReqs >= 1 &&
       totalBodyBytes >= minStuffingBytes &&
