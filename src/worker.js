@@ -670,14 +670,18 @@ export default {
     );
 
     const now = new Date().toISOString();
+    const newlyBlocked = [];
     if (candidates.length > 0) {
       for (const c of candidates) {
         try {
-          await env.DB.prepare(
+          const ins = await env.DB.prepare(
             "INSERT OR IGNORE INTO blocked_ips (ip, reason, blocked_at) VALUES (?, ?, ?)"
           )
             .bind(c.ip, c.reason, now)
             .run();
+          if ((ins?.meta?.changes ?? 1) > 0) {
+            newlyBlocked.push(c);
+          }
         } catch (err) {
           console.error("Cron insert blocked_ips failed:", c.ip, err);
         }
@@ -686,7 +690,7 @@ export default {
     }
 
     // Chunked purge for newly blocked and previously blocked IPs so large backlogs never time out the cron
-    const purgeIps = [...new Set([...candidates.map((c) => c.ip), ...alreadyBlocked])];
+    const purgeIps = [...new Set([...newlyBlocked.map((c) => c.ip), ...alreadyBlocked])];
     for (const ip of purgeIps.slice(0, 12)) {
       try {
         for (let i = 0; i < 4; i++) {
@@ -702,10 +706,10 @@ export default {
       }
     }
 
-    if (candidates.length === 0) return;
+    if (newlyBlocked.length === 0) return;
 
     if (env.BLOCKED_IP_WEBHOOK_URL) {
-      const lines = candidates
+      const lines = newlyBlocked
         .slice(0, 15)
         .map(
           (c) =>
@@ -719,7 +723,7 @@ export default {
           body: JSON.stringify({
             embeds: [
               {
-                title: `🛡️ Cron Auto-Blocked ${candidates.length} Abusive IP(s)`,
+                title: `🛡️ Cron Auto-Blocked ${newlyBlocked.length} Abusive IP(s)`,
                 color: 0xef4444,
                 description: lines,
                 timestamp: now,

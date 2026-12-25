@@ -921,10 +921,14 @@ test("Worker enforces D1 blocked_ips and auto-block-noise spares litmus & harnes
       { ip: "198.51.100.4", total_reqs: 500, unique_keys: 1, max_blen: 120, total_body_bytes: 60000, small_reqs: 500, harness_hits: 0, stuffing_reqs: 0, sample_ua: "curl/8.5.0", sample_msg: "say ok" },
       // Multi-key API key scraper (1276 reqs across 78 keys = 16.4 reqs/key) -> MUST NOT block
       { ip: "198.51.100.6", total_reqs: 1276, unique_keys: 78, max_blen: 111, total_body_bytes: 120000, small_reqs: 1276, harness_hits: 0, stuffing_reqs: 0, sample_ua: "curl/7.83.1", sample_msg: "say ok" },
+      // Multi-key litmus/agent runner (3016 reqs across 11 keys, e.g. play2go) -> MUST NOT block
+      { ip: "198.51.100.8", total_reqs: 3016, unique_keys: 11, max_blen: 110, total_body_bytes: 300000, small_reqs: 3016, harness_hits: 0, stuffing_reqs: 0, sample_ua: "python-httpx/0.28.1", sample_msg: "say ok" },
       // Billing scraper (192 reqs across 6 keys = 32 reqs/key) -> MUST NOT block
       { ip: "198.51.100.7", total_reqs: 192, unique_keys: 6, max_blen: 0, total_body_bytes: 0, small_reqs: 192, harness_hits: 0, stuffing_reqs: 0, sample_ua: "Mozilla/5.0", sample_msg: "" },
-      // Storage stuffer (>=50KB synthetic filler, 0 harness) -> SHOULD block (even across many keys)
-      { ip: "198.51.100.5", total_reqs: 2, unique_keys: 2, max_blen: 225112, total_body_bytes: 225200, small_reqs: 1, harness_hits: 0, stuffing_reqs: 1, sample_ua: "python-requests/2.32.3", sample_msg: "The quick brown fox" },
+      // Single context-length probe (1 filler req, 100KB) -> MUST NOT block
+      { ip: "198.51.100.9", total_reqs: 94, unique_keys: 24, max_blen: 100074, total_body_bytes: 102000, small_reqs: 93, harness_hits: 0, stuffing_reqs: 1, sample_ua: "curl/8.18.0", sample_msg: "AAAA" },
+      // Repeated storage stuffer (>=5 filler reqs, >=500KB, 0 harness) -> SHOULD block
+      { ip: "198.51.100.5", total_reqs: 14, unique_keys: 2, max_blen: 300090, total_body_bytes: 2509000, small_reqs: 0, harness_hits: 0, stuffing_reqs: 14, sample_ua: "python-requests/2.34.2", sample_msg: "word word word" },
     ],
     new Set(["198.51.100.3"])
   );

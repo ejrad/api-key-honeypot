@@ -17,6 +17,19 @@ SELECT
       OR messages_preview LIKE '%Context handoff%'
       OR messages_preview LIKE '%DELEGATED EXECUTOR%'
       OR messages_preview LIKE '%"tools":%'
+      OR (
+        COALESCE(length(body_text), 0) > 1500
+        AND (
+          lower(COALESCE(user_agent, '')) LIKE '%opencode%'
+          OR lower(COALESCE(user_agent, '')) LIKE '%codex%'
+          OR lower(COALESCE(user_agent, '')) LIKE '%deepseek-harness%'
+          OR lower(COALESCE(user_agent, '')) LIKE '%claude-cli%'
+          OR lower(COALESCE(user_agent, '')) LIKE '%zcode%'
+          OR lower(COALESCE(user_agent, '')) LIKE '%cline%'
+          OR lower(COALESCE(user_agent, '')) LIKE '%roocode%'
+          OR lower(COALESCE(user_agent, '')) LIKE '%aider%'
+        )
+      )
     THEN 1 ELSE 0
   END) AS harness_hits,
   SUM(CASE
@@ -56,9 +69,9 @@ export function evaluateNoiseCandidates(
     minRequests = 150,
     maxBodyBytes = 1500,
     minSmallRatio = 0.9,
-    minStuffingBytes = 50_000,
-    maxScraperKeys = 3,
-    minReqsPerKey = 50,
+    minStuffingReqs = 5,
+    minStuffingBytes = 500_000,
+    maxScraperKeys = 2,
   } = {}
 ) {
   const candidates = [];
@@ -69,7 +82,6 @@ export function evaluateNoiseCandidates(
 
     const totalReqs = Number(row.total_reqs || 0);
     const uniqueKeys = Number(row.unique_keys || 0);
-    const reqsPerKey = uniqueKeys > 0 ? totalReqs / uniqueKeys : totalReqs;
     const maxBlen = Number(row.max_blen || 0);
     const totalBodyBytes = Number(row.total_body_bytes || 0);
     const smallReqs = Number(row.small_reqs || 0);
@@ -77,24 +89,24 @@ export function evaluateNoiseCandidates(
     const stuffingReqs = Number(row.stuffing_reqs || 0);
 
     const smallRatio = totalReqs > 0 ? smallReqs / totalReqs : 0;
-    const isSingleTargetFlood = uniqueKeys <= maxScraperKeys || reqsPerKey >= minReqsPerKey;
+    const isSingleTargetFlood = uniqueKeys <= maxScraperKeys;
     const isPureNoise =
       harnessHits === 0 &&
       totalReqs >= minRequests &&
       isSingleTargetFlood &&
-      ((maxBlen <= maxBodyBytes && smallRatio >= minSmallRatio) || smallRatio >= 0.98);
+      maxBlen <= maxBodyBytes &&
+      smallRatio >= minSmallRatio;
     const isStuffer =
-      stuffingReqs >= 1 &&
-      totalBodyBytes >= minStuffingBytes &&
-      (harnessHits === 0 ||
-        (stuffingReqs >= 2 && totalBodyBytes >= 500_000 && stuffingReqs >= harnessHits));
+      harnessHits === 0 &&
+      stuffingReqs >= minStuffingReqs &&
+      totalBodyBytes >= minStuffingBytes;
 
     if (!isPureNoise && !isStuffer) continue;
 
     const kind = isStuffer ? "stuffing" : "pure_noise";
     const reason = isStuffer
       ? `stuffing: ${stuffingReqs} filler reqs, ${Math.round(totalBodyBytes / 1024)} KB, 0 harness signals`
-      : `pure_noise: ${totalReqs} reqs (${uniqueKeys || 1} key(s), ${Math.round(reqsPerKey)} reqs/key), max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`;
+      : `pure_noise: ${totalReqs} reqs (${uniqueKeys || 1} key(s)), max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`;
 
     candidates.push({
       ip,
