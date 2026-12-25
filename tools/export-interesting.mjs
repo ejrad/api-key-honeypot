@@ -23,12 +23,32 @@ export function extractMessages(row) {
   if (!row?.body_text) return [];
   try {
     const body = JSON.parse(row.body_text);
-    if (!Array.isArray(body.messages)) return [];
-    return body.messages.map((m) => ({
-      role: m?.role || "unknown",
-      content:
-        typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? ""),
-    }));
+    if (Array.isArray(body.messages)) {
+      return body.messages.map((m) => ({
+        role: m?.role || "unknown",
+        content:
+          typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? ""),
+      }));
+    }
+    if (typeof body.input === "string" && body.input.trim()) {
+      return [{ role: "user", content: body.input }];
+    }
+    if (Array.isArray(body.input)) {
+      return body.input
+        .filter((item) => item && (typeof item === "string" || item.role || item.content))
+        .map((item) =>
+          typeof item === "string"
+            ? { role: "user", content: item }
+            : {
+                role: item.role || "user",
+                content:
+                  typeof item.content === "string"
+                    ? item.content
+                    : JSON.stringify(item.content ?? item),
+              }
+        );
+    }
+    return [];
   } catch {
     return [];
   }

@@ -103,6 +103,39 @@ CREATE VIRTUAL TABLE IF NOT EXISTS requests_fts USING fts5(
 );
 """)
 conn.execute("INSERT INTO requests_fts(requests_fts) VALUES('rebuild');")
+conn.execute("""
+DROP TABLE IF EXISTS request_metrics;
+""")
+conn.execute("""
+CREATE TABLE request_metrics AS
+SELECT
+  id,
+  CAST(strftime('%s', created_at) AS INTEGER) AS ts_unix,
+  created_at,
+  ip,
+  country,
+  as_org,
+  api_key,
+  path,
+  model,
+  response_status,
+  COALESCE(length(body_text), 0) AS body_bytes,
+  CASE
+    WHEN COALESCE(length(body_text), 0) > 1500
+      OR body_text LIKE '%"tools":%'
+      OR body_text LIKE '%<environment_context>%'
+      OR body_text LIKE '%<system-reminder>%'
+    THEN 1 ELSE 0
+  END AS is_harness,
+  json_extract(headers_json, '$._fp.header_order_hash') AS header_order_hash,
+  json_extract(headers_json, '$._fp.tools.hash') AS tool_hash,
+  json_extract(headers_json, '$._cf.tlsVersion') AS tls_version,
+  json_extract(headers_json, '$._cf.httpProtocol') AS http_protocol
+FROM requests;
+""")
+conn.execute("CREATE INDEX IF NOT EXISTS idx_metrics_ts ON request_metrics(ts_unix);")
+conn.execute("CREATE INDEX IF NOT EXISTS idx_metrics_ip ON request_metrics(ip);")
+conn.execute("CREATE INDEX IF NOT EXISTS idx_metrics_key ON request_metrics(api_key);")
 conn.commit()
 conn.close()
 os.replace(tmp_db, final_db)

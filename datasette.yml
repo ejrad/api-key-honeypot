@@ -101,3 +101,16 @@ databases:
           GROUP BY header_hash, tool_hash, tls_version, http_proto
           ORDER BY reqs DESC
           LIMIT 50
+      hourly_traffic:
+        title: Hourly Traffic & Harness Breakdown
+        description: Pre-aggregated hourly volume from request_metrics (Grafana-friendly)
+        sql: |
+          SELECT strftime('%Y-%m-%d %H:00:00', created_at) AS hour_utc,
+                 COUNT(*) AS requests,
+                 COUNT(DISTINCT ip) AS unique_ips,
+                 SUM(is_harness) AS harness_reqs,
+                 ROUND(SUM(body_bytes) / 1048576.0, 2) AS body_mb
+          FROM request_metrics
+          GROUP BY hour_utc
+          ORDER BY hour_utc DESC
+          LIMIT 168

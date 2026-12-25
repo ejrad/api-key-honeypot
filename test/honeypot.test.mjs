@@ -1144,4 +1144,24 @@ test("Passive fingerprinting extracts CF TLS/HTTP metadata, header order, SDK, a
   assert.equal(seen[0][1].content, "Explain QUIC in one sentence.");
   assert.equal(seen[0][2].role, "assistant");
   assert.equal(seen[0][3].content, "Now make it even shorter.");
+
+  // export-interesting supports /v1/responses `input` payloads
+  const responsesInteresting = filterInterestingRows([
+    {
+      id: "resp-1",
+      created_at: "2026-12-25T00:00:00.000Z",
+      ip: "198.51.100.90",
+      path: "/v1/responses",
+      response_status: 200,
+      body_text: JSON.stringify({
+        model: "gpt-5",
+        input: [
+          { role: "system", content: "You are Codex, an agent running in a workspace with many tools." },
+          { role: "user", content: "Inspect the repository and run tests." },
+        ],
+      }),
+    },
+  ]);
+  assert.equal(responsesInteresting.length, 1);
+  assert.equal(responsesInteresting[0].messages.length, 2);
 });
