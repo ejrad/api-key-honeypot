@@ -4,6 +4,7 @@ SELECT
   MAX(country) AS country,
   MAX(as_org) AS as_org,
   COUNT(*) AS total_reqs,
+  COUNT(DISTINCT api_key) AS unique_keys,
   MAX(COALESCE(length(body_text), 0)) AS max_blen,
   SUM(COALESCE(length(body_text), 0)) AS total_body_bytes,
   SUM(CASE WHEN COALESCE(length(body_text), 0) <= 600 THEN 1 ELSE 0 END) AS small_reqs,
@@ -19,19 +20,22 @@ SELECT
     THEN 1 ELSE 0
   END) AS harness_hits,
   SUM(CASE
-    WHEN messages_preview LIKE '%The quick brown fox%'
-      OR messages_preview LIKE '%hello hello hello%'
-      OR messages_preview LIKE '%hi hi hi hi%'
-      OR messages_preview LIKE '%word0 word1%'
-      OR messages_preview LIKE '%DOCUMENT: echo. foxtrot%'
-      OR messages_preview LIKE '%xxxxxxxxxxxxxxxxxxxx%'
-      OR messages_preview LIKE '%Routine metering probe%'
-      OR (
-        COALESCE(length(body_text), 0) >= 5000
-        AND length(messages_preview) >= 120
-        AND (
-          length(replace(substr(messages_preview, 8, 180), substr(messages_preview, 12, 5), '')) <= 40
-          OR length(replace(substr(messages_preview, 8, 180), substr(messages_preview, 12, 8), '')) <= 40
+    WHEN COALESCE(length(body_text), 0) >= 5000
+      AND messages_preview NOT LIKE '%data:image/%'
+      AND (
+        messages_preview LIKE '%The quick brown fox%'
+        OR messages_preview LIKE '%hello hello hello%'
+        OR messages_preview LIKE '%hi hi hi hi%'
+        OR messages_preview LIKE '%word0 word1%'
+        OR messages_preview LIKE '%DOCUMENT: echo. foxtrot%'
+        OR messages_preview LIKE '%xxxxxxxxxxxxxxxxxxxx%'
+        OR messages_preview LIKE '%Routine metering probe%'
+        OR (
+          length(messages_preview) >= 120
+          AND (
+            length(replace(substr(messages_preview, 8, 180), substr(messages_preview, 12, 5), '')) <= 40
+            OR length(replace(substr(messages_preview, 8, 180), substr(messages_preview, 12, 8), '')) <= 40
+          )
         )
       )
     THEN 1 ELSE 0
@@ -53,6 +57,8 @@ export function evaluateNoiseCandidates(
     maxBodyBytes = 1500,
     minSmallRatio = 0.9,
     minStuffingBytes = 50_000,
+    maxScraperKeys = 3,
+    minReqsPerKey = 50,
   } = {}
 ) {
   const candidates = [];
@@ -62,6 +68,8 @@ export function evaluateNoiseCandidates(
     if (harnessAlertIps.has(ip)) continue;
 
     const totalReqs = Number(row.total_reqs || 0);
+    const uniqueKeys = Number(row.unique_keys || 0);
+    const reqsPerKey = uniqueKeys > 0 ? totalReqs / uniqueKeys : totalReqs;
     const maxBlen = Number(row.max_blen || 0);
     const totalBodyBytes = Number(row.total_body_bytes || 0);
     const smallReqs = Number(row.small_reqs || 0);
@@ -69,9 +77,11 @@ export function evaluateNoiseCandidates(
     const stuffingReqs = Number(row.stuffing_reqs || 0);
 
     const smallRatio = totalReqs > 0 ? smallReqs / totalReqs : 0;
+    const isSingleTargetFlood = uniqueKeys <= maxScraperKeys || reqsPerKey >= minReqsPerKey;
     const isPureNoise =
       harnessHits === 0 &&
       totalReqs >= minRequests &&
+      isSingleTargetFlood &&
       ((maxBlen <= maxBodyBytes && smallRatio >= minSmallRatio) || smallRatio >= 0.98);
     const isStuffer =
       stuffingReqs >= 1 &&
@@ -84,7 +94,7 @@ export function evaluateNoiseCandidates(
     const kind = isStuffer ? "stuffing" : "pure_noise";
     const reason = isStuffer
       ? `stuffing: ${stuffingReqs} filler reqs, ${Math.round(totalBodyBytes / 1024)} KB, 0 harness signals`
-      : `pure_noise: ${totalReqs} reqs, max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`;
+      : `pure_noise: ${totalReqs} reqs (${uniqueKeys || 1} key(s), ${Math.round(reqsPerKey)} reqs/key), max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`;
 
     candidates.push({
       ip,

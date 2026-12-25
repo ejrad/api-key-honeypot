@@ -917,10 +917,14 @@ test("Worker enforces D1 blocked_ips and auto-block-noise spares litmus & harnes
       // Real harness (in harness_alerts or harness_hits > 0) -> MUST NOT block
       { ip: "198.51.100.2", total_reqs: 400, max_blen: 50000, total_body_bytes: 200000, small_reqs: 350, harness_hits: 5, stuffing_reqs: 0 },
       { ip: "198.51.100.3", total_reqs: 250, max_blen: 400, total_body_bytes: 100000, small_reqs: 250, harness_hits: 0, stuffing_reqs: 0 },
-      // Pure noise poller (>=150 reqs, <=1500B, >=90% tiny, 0 harness) -> SHOULD block
-      { ip: "198.51.100.4", total_reqs: 500, max_blen: 120, total_body_bytes: 60000, small_reqs: 500, harness_hits: 0, stuffing_reqs: 0, sample_ua: "curl/8.5.0", sample_msg: "say ok" },
-      // Storage stuffer (>=50KB synthetic filler, 0 harness) -> SHOULD block
-      { ip: "198.51.100.5", total_reqs: 2, max_blen: 225112, total_body_bytes: 225200, small_reqs: 1, harness_hits: 0, stuffing_reqs: 1, sample_ua: "python-requests/2.32.3", sample_msg: "The quick brown fox" },
+      // Pure noise poller (>=150 reqs, <=1500B, >=90% tiny, 1 key, 0 harness) -> SHOULD block
+      { ip: "198.51.100.4", total_reqs: 500, unique_keys: 1, max_blen: 120, total_body_bytes: 60000, small_reqs: 500, harness_hits: 0, stuffing_reqs: 0, sample_ua: "curl/8.5.0", sample_msg: "say ok" },
+      // Multi-key API key scraper (1276 reqs across 78 keys = 16.4 reqs/key) -> MUST NOT block
+      { ip: "198.51.100.6", total_reqs: 1276, unique_keys: 78, max_blen: 111, total_body_bytes: 120000, small_reqs: 1276, harness_hits: 0, stuffing_reqs: 0, sample_ua: "curl/7.83.1", sample_msg: "say ok" },
+      // Billing scraper (192 reqs across 6 keys = 32 reqs/key) -> MUST NOT block
+      { ip: "198.51.100.7", total_reqs: 192, unique_keys: 6, max_blen: 0, total_body_bytes: 0, small_reqs: 192, harness_hits: 0, stuffing_reqs: 0, sample_ua: "Mozilla/5.0", sample_msg: "" },
+      // Storage stuffer (>=50KB synthetic filler, 0 harness) -> SHOULD block (even across many keys)
+      { ip: "198.51.100.5", total_reqs: 2, unique_keys: 2, max_blen: 225112, total_body_bytes: 225200, small_reqs: 1, harness_hits: 0, stuffing_reqs: 1, sample_ua: "python-requests/2.32.3", sample_msg: "The quick brown fox" },
     ],
     new Set(["198.51.100.3"])
   );
