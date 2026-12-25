@@ -67,3 +67,37 @@ databases:
           WHERE requests_fts MATCH :q
           ORDER BY r.created_at DESC
           LIMIT 100
+      key_propagation:
+        title: Key-to-Harness Propagation
+        description: Compare scraper IPs vs downstream harness IPs per leaked API key
+        sql: |
+          SELECT api_key,
+                 COUNT(*) AS total_reqs,
+                 COUNT(DISTINCT ip) AS unique_ips,
+                 SUM(CASE WHEN length(body_text) > 1500 OR body_text LIKE '%"tools":%' THEN 1 ELSE 0 END) AS harness_reqs,
+                 COUNT(DISTINCT CASE WHEN length(body_text) > 1500 OR body_text LIKE '%"tools":%' THEN ip END) AS harness_ips,
+                 MIN(created_at) AS first_seen,
+                 MAX(created_at) AS last_seen
+          FROM requests
+          WHERE api_key IS NOT NULL
+          GROUP BY api_key
+          HAVING harness_reqs > 0
+          ORDER BY harness_reqs DESC
+          LIMIT 50
+      passive_fingerprints:
+        title: Passive Client Fingerprints
+        description: Group captured requests by SDK/TLS/header-order fingerprints stored in headers_json
+        sql: |
+          SELECT json_extract(headers_json, '$._fp.header_order_hash') AS header_hash,
+                 json_extract(headers_json, '$._fp.tools.hash') AS tool_hash,
+                 json_extract(headers_json, '$._fp.tools.count') AS tool_count,
+                 json_extract(headers_json, '$._cf.tlsVersion') AS tls_version,
+                 json_extract(headers_json, '$._cf.httpProtocol') AS http_proto,
+                 COUNT(*) AS reqs,
+                 COUNT(DISTINCT ip) AS unique_ips,
+                 MAX(user_agent) AS sample_ua
+          FROM requests
+          WHERE json_extract(headers_json, '$._fp.header_order_hash') IS NOT NULL
+          GROUP BY header_hash, tool_hash, tls_version, http_proto
+          ORDER BY reqs DESC
+          LIMIT 50

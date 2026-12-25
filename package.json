@@ -10,6 +10,7 @@
     "test": "node --test test/*.test.mjs",
     "bait": "node tools/generate-bait.mjs",
     "analyze": "node tools/analyze-logs.mjs",
+    "fingerprints": "node tools/fingerprint-report.mjs",
     "export": "node tools/export-interesting.mjs",
     "export:inputs": "node tools/export-interesting.mjs --mode inputs --output input-logs.json",
     "sync-secrets": "node tools/sync-secrets.mjs",

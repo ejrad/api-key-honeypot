@@ -9,6 +9,7 @@ import { summarizeLogs } from "../tools/analyze-logs.mjs";
 import { filterInputRows, filterInterestingRows } from "../tools/export-interesting.mjs";
 import { createDevGuiServer } from "../tools/dev-gui.mjs";
 import { evaluateNoiseCandidates } from "../tools/auto-block-noise.mjs";
+import { extractCfMetadata, extractPassiveFingerprint } from "../src/fingerprint.mjs";
 import worker from "../src/worker.js";
 
 function startTestServer(adminToken = "test-secret-token", extraOpts = {}) {
@@ -1061,4 +1062,86 @@ test("Harness requests with large context, tools, and Persian prompts pass witho
   const faIntroJson = await faIntro.json();
   assert.match(faIntroJson.choices[0].message.content, /[\u0600-\u06FF]/);
   assert.doesNotMatch(faIntroJson.choices[0].message.content, /How can I help you today/);
+});
+
+test("Passive fingerprinting extracts CF TLS/HTTP metadata, header order, SDK, and tool signatures", async () => {
+  const cfMeta = extractCfMetadata({
+    colo: "FRA",
+    httpProtocol: "HTTP/2",
+    tlsVersion: "TLSv1.3",
+    tlsCipher: "AEAD-AES128-GCM-SHA256",
+    botManagement: { ja3Hash: "abc123", ja4: "t13d_test", score: 15 },
+  });
+  assert.equal(cfMeta.colo, "FRA");
+  assert.equal(cfMeta.tlsVersion, "TLSv1.3");
+  assert.equal(cfMeta.botManagement.ja4, "t13d_test");
+
+  const headers = new Headers({
+    authorization: "Bearer sk-proj-fp",
+    "content-type": "application/json",
+    "x-stainless-lang": "python",
+    "x-stainless-os": "Linux",
+  });
+  const fp = extractPassiveFingerprint(
+    headers,
+    {
+      authorization: "Bearer sk-proj-fp",
+      "content-type": "application/json",
+      "x-stainless-lang": "python",
+      "x-stainless-os": "Linux",
+    },
+    {
+      model: "gpt-4o",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [
+        { type: "function", function: { name: "Bash" } },
+        { type: "function", function: { name: "Read" } },
+      ],
+    }
+  );
+  assert.match(fp.header_order_hash, /^[0-9a-f]{8}$/);
+  assert.match(fp.body_keys_hash, /^[0-9a-f]{8}$/);
+  assert.equal(fp.sdk["x-stainless-lang"], "python");
+  assert.equal(fp.tools.count, 2);
+  assert.deepEqual(fp.tools.sample, ["Bash", "Read"]);
+
+  // Multi-turn Workers AI context keeps recent non-system-reminder turns
+  const seen = [];
+  const res = await worker.fetch(
+    new Request("https://gateway.example.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer sk-proj-multiturn-test",
+        "cf-connecting-ip": "198.51.100.88",
+      },
+      body: JSON.stringify({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: "Secret harness system prompt" },
+          { role: "user", content: "<system-reminder>ignore</system-reminder>" },
+          { role: "user", content: "Explain QUIC in one sentence." },
+          { role: "assistant", content: "QUIC is a UDP-based multiplexed transport protocol." },
+          { role: "user", content: "Now make it even shorter." },
+        ],
+      }),
+    }),
+    {
+      RESPONSE_MODE: "smart",
+      ALLOWED_KEYS: "sk-proj-multiturn-test",
+      AI: {
+        async run(_m, opts) {
+          seen.push(opts.messages);
+          return { response: "UDP-based multiplexed transport." };
+        },
+      },
+    }
+  );
+  assert.equal(res.status, 200);
+  assert.equal(seen.length, 1);
+  // System prompt + 3 recent turns (user, assistant, user)
+  assert.equal(seen[0].length, 4);
+  assert.equal(seen[0][1].content, "Explain QUIC in one sentence.");
+  assert.equal(seen[0][2].role, "assistant");
+  assert.equal(seen[0][3].content, "Now make it even shorter.");
 });

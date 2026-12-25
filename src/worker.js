@@ -15,6 +15,7 @@ import { applyPromptGuard, isJailbreakPrompt } from "./prompt-guard.mjs";
 import { createRateLimiter } from "./rate-limit.mjs";
 import { buildBlockedIpResponse, isIpBlocked } from "./blocked-ips.mjs";
 import { evaluateNoiseCandidates, NOISE_STATS_SQL } from "./noise-detector.mjs";
+import { extractCfMetadata, extractPassiveFingerprint } from "./fingerprint.mjs";
 
 function materializeGuardResult(result, parsed, mode) {
   const reply = result._guardReply;
@@ -434,6 +435,13 @@ export default {
 
     const parsed = parseRequestBody(bodyText);
     const cf = request.cf || {};
+    const cfMeta = extractCfMetadata(cf);
+    const passiveFp = extractPassiveFingerprint(request.headers, headersObj, parsed.json);
+    const loggedHeaders = {
+      ...headersObj,
+      ...(cfMeta ? { _cf: cfMeta } : {}),
+      _fp: passiveFp,
+    };
 
     const entry = {
       id: crypto.randomUUID(),
@@ -450,7 +458,7 @@ export default {
       model: parsed.model,
       is_stream: parsed.isStream,
       messages_preview: parsed.messagesPreview,
-      headers_json: JSON.stringify(headersObj),
+      headers_json: JSON.stringify(loggedHeaders),
       body_text: bodyText || null,
     };
 
@@ -495,28 +503,29 @@ export default {
           // Do not forward attacker system/instructions blobs into Workers AI.
           // Only the last short user turn is used for plausible small talk.
           if (hasChatMessages) {
-            const users = parsed.json.messages.filter((m) => m?.role === "user");
-            let chosen = null;
-            for (let i = users.length - 1; i >= 0; i--) {
+            // Keep up to the last 3 non-empty user/assistant turns (skipping <system-reminder> blobs)
+            // so multi-turn follow-ups stay coherent without forwarding attacker system prompts.
+            const recentTurns = [];
+            for (let i = parsed.json.messages.length - 1; i >= 0 && recentTurns.length < 3; i--) {
+              const m = parsed.json.messages[i];
+              if (m?.role !== "user" && m?.role !== "assistant") continue;
               const raw =
-                typeof users[i].content === "string"
-                  ? users[i].content
-                  : JSON.stringify(users[i].content ?? "");
+                typeof m.content === "string"
+                  ? m.content
+                  : JSON.stringify(m.content ?? "");
               const stripped = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim();
-              if (stripped) {
-                chosen = stripped;
-                break;
-              }
+              if (!stripped) continue;
+              recentTurns.unshift({
+                role: m.role,
+                content: stripped.slice(0, recentTurns.length === 0 ? 1500 : 400),
+              });
             }
-            if (!chosen && users.length > 0) {
-              const last = users[users.length - 1];
-              chosen =
-                typeof last.content === "string"
-                  ? last.content
-                  : JSON.stringify(last.content ?? "");
+            // Ensure the final message in recentTurns is a user turn.
+            while (recentTurns.length > 0 && recentTurns[recentTurns.length - 1].role !== "user") {
+              recentTurns.pop();
             }
-            if (chosen) {
-              rawMsgs.push({ role: "user", content: chosen.slice(0, 1500) });
+            if (recentTurns.length > 0) {
+              rawMsgs.push(...recentTurns);
             }
           } else if (typeof parsed.json?.input === "string") {
             rawMsgs.push({ role: "user", content: parsed.json.input.slice(0, 1500) });
