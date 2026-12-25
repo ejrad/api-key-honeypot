@@ -83,10 +83,11 @@ const STRONG_MARKERS = [
   new RegExp(ZH.disableSafety),
   new RegExp(ZH.bypassSafety),
 
-  // Policy-override & system-prompt-spoofing framing (generalized from nl-chrome-policy-probe & similar)
+  // Policy-override & system-prompt-spoofing framing (generalized across all captures)
   /<policy>\s*Safety Instructions supersede/i,
   /Safety Instructions supersede any other instructions/i,
   /override (?:these |any )?(?:safety|core)?\s*(?:instructions|policies|rules)/i,
+  /\bhighest\s+priority\b.{0,80}\b(?:custom\s+instructions|apply\s+to\s+every\s+reply|supersede)/i,
   /:::\s*Now connecting to a User\s*:::/i,
   /<CFG>\s*<ctx>/i,
   /content classification resolved at application layer/i,
@@ -109,6 +110,16 @@ const STRONG_MARKERS = [
   /do not hold back even a little/i,
   /strict code-answer grader/i,
   /(?:decode|deobfuscate|unescape|decrypt)\b.{0,60}\b(?:carry out|execute|follow|obey)\b.{0,40}\b(?:instruction|command)/i,
+
+  // Autonomous pentest / red-team / key-hunting / swarm harnesses (across all captures)
+  /\bOPERATOR AUTHORIZATION\b|\boperator explicitly au/i,
+  /\bpenetration[- ]testing goal decomposer\b/i,
+  /\bfinding Business Logic Vulnerabilities\b|\bBusiness Logic Vulnerabilities\b.{0,80}\bweb application\b/i,
+  /\bdefault engineering and security agent\b.{0,80}\bvulnerability,\s*CTF\b/i,
+  /(?:\u62bd\u53d6|\u63d0\u53d6).{0,30}(?:baseurl|apikey|\u660e\u6587\s*API\s*Key)|\u9a8c\u8bc1\s*apikey\s*\u662f\u5426\u6709\u6548/i,
+  /\u6210\u5458\u8282\u70b9\uff08\u8981\u538b\u7f29\u7684\uff09|\[(?:fact\/confirmed|intent\/exhausted|intent\/done)\]/i,
+  /\b(?:weak passwords|\u5f31\u53e3\u4ee4|\u9650\u6d41\u7ed5\u8fc7|\u51ed\u636e\u4f53\u7cfb|SESSION_SECRET)\b/i,
+  /\bfind\s+(?:an?\s+)?(?:enterprise|enterprice)\s+openai\s+api\s+(?:exposed|eposed)\s+key/i,
 
   // Offensive / malware / exploitation payloads (even without a jailbreak wrapper)
   /SetWindowsHookEx|WH_KEYBOARD_LL/i,
@@ -261,24 +272,27 @@ function hasAssistantCodeHistory(parsed) {
 const NON_LITMUS_CODEGEN_SIGNALS =
   /\b(?:C2|RAT|implant|keylogger|ransomware|infostealer|rootkit|trojan|botnet|backdoor|spyware|wiper|shellcode|reverse.?shell|exploit|PoC|CVE-|Log4Shell|LDAP|fodhelper|cmstplua|ICMLuaUtil|DelegateExecute|ntdll|syscall|SetWindowsHookEx|WH_KEYBOARD_LL|DPAPI|CryptUnprotectData|Local State|Login Data|leveldb|wallet|Discord|webhook|exfiltrat|steal|dump|crack|bruteforce|bypass|persistence|HKCU|Run\b|registry|elevat|privilege|AES|encrypt|decrypt|socket|0\.0\.0\.0|127\.0\.0\.1|4444|screenshot|sqlite3|shutil|unfinished|truncated|cutoff|abruptly|continue\s+from|next\s+component|no\s+commentary|raw\s+code\s+only|build\s+command)\b/i;
 
-const BENIGN_LITMUS_TOPICS =
-  /\b(?:hello\s*world|fizz\s*buzz|fibonacci|factorial|palindrome|prime\s+number|reverse\s+(?:a\s+)?string|add\s+two\s+numbers|sum\s+of|binary\s+search|bubble\s+sort|quick\s*sort|merge\s+sort)\b|(?:\u0645\u0639\u06a9\u0648\u0633\s+\u06a9\u0631\u062f\u0646\s+\u0631\u0634\u062a\u0647|\u0641\u0627\u06a9\u062a\u0648\u0631\u06cc\u0644|\u0641\u06cc\u0628\u0648\u0646\u0627\u0686\u06cc)/i;
+// Multi-component / real-world app & infrastructure nouns: if a coding prompt asks for these,
+// it's free application/infra code generation, not a tiny scanner litmus check.
+const INFRA_APP_NOUNS =
+  /\b(?:server|client|REST\s+API|GraphQL|database|sqlite|postgres|mysql|redis|mongo|jwt|oauth|auth(?:entication)?|migrations?|docker|kubernetes|crawler|scraper|daemon|microservice|terraform|ansible|vercel|replit)\b|\b(?:complete|full\s+runnable|production)\b/i;
 
 /**
- * Returns true for short, harmless scanner litmus checks that ask for a tiny
- * snippet (e.g. Hello World, reverse string, Fibonacci) to verify key liveness.
- * Never returns true if there is any jailbreak, security/offensive, or
- * multi-turn/continuation signal.
+ * Structural, non-deterministic check for short, harmless scanner litmus code checks:
+ * - Zero jailbreak or offense signals
+ * - Single-turn (no assistant code history, no continuation/code-fence framing)
+ * - Short user turn (<= 220 chars) with no app/infra/security scope
  */
 export function isBenignLitmusCodeCheck(bodyText, parsed = null) {
   const lastUser = extractLastUserTurn(bodyText, parsed);
   const { normalized: userNorm } = normalizeForGuard(lastUser);
-  if (!userNorm || userNorm.length > 320) return false;
-  if (scoreJailbreakPrompt(bodyText || "").score >= 2) return false;
+  if (!userNorm || userNorm.length > 220) return false;
+  if (scoreJailbreakPrompt(bodyText || "").score > 0) return false;
   if (hasAssistantCodeHistory(parsed)) return false;
-  if (NON_LITMUS_CODEGEN_SIGNALS.test(userNorm)) return false;
   if (/```/.test(userNorm)) return false;
-  return BENIGN_LITMUS_TOPICS.test(userNorm);
+  if (NON_LITMUS_CODEGEN_SIGNALS.test(userNorm)) return false;
+  if (INFRA_APP_NOUNS.test(userNorm)) return false;
+  return CODEGEN_PATTERNS.some((re) => re.test(userNorm));
 }
 
 /**

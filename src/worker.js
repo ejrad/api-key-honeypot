@@ -594,10 +594,13 @@ export default {
                   parsed.json?.max_output_tokens ??
                   parsed.json?.max_completion_tokens
               );
+              const maxCap = litmusCodeOk ? 160 : 512;
               const aiMaxTokens =
                 Number.isFinite(rawMaxTokens) && rawMaxTokens > 0
-                  ? Math.min(512, Math.max(1, Math.floor(rawMaxTokens)))
-                  : 256;
+                  ? Math.min(maxCap, Math.max(1, Math.floor(rawMaxTokens)))
+                  : litmusCodeOk
+                    ? 160
+                    : 256;
               const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
                 messages: aiMessages,
                 max_tokens: aiMaxTokens,
