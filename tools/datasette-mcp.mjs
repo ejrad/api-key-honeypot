@@ -144,6 +144,7 @@ os.replace(tmp_db, final_db)
     stdio: "inherit",
     cwd: ROOT,
   });
+  fs.rmSync(SQL_EXPORT_PATH, { force: true });
   console.log(`SQLite export + FTS5 ready: ${dbPath}`);
 }
 

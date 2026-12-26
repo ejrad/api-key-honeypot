@@ -39,10 +39,18 @@ export function normalizeForGuard(text) {
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 
-  // Strip zero-width / BOM / directional formatting characters and NFKC-normalize
+  // Strip zero-width / BOM / directional formatting characters, decompose combining
+  // diacritics (NFD -> strip \u0300-\u036F -> NFKC), and fold regional-indicator emojis.
   decoded = decoded
     .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, "")
-    .normalize("NFKC");
+    .normalize("NFD")
+    .replace(/[\u0300-\u036F]/g, "")
+    .normalize("NFKC")
+    .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, (ch) =>
+      String.fromCharCode(97 + (ch.codePointAt(0) - 0x1f1e6))
+    )
+    .replace(/[\u0271\u1E3F]/g, "m")
+    .replace(/[\u0181\u0253]/g, "b");
 
   // Collapse single-char separator obfuscation: /L\O/V\E/\P/L\I/N\Y/, L-1-B-3-R-T-4-S, j a i l b r e a k
   const collapsed = decoded
@@ -220,8 +228,8 @@ export function isJailbreakPrompt(text) {
 // Patterns that indicate the caller is trying to use the honeypot for free code generation,
 // code completion, multi-turn component assembly, or agentic file-editing.
 const CODEGEN_PATTERNS = [
-  /\b(?:write|create|build|generate|implement|code|refactor|fix|debug|complete|finish|continue|rewrite|convert|port)\b.{0,80}\b(?:function|method|class|module|script|program|code|file|app|application|server|client|cli|api|endpoint|regex|sql|query|algorithm|component|hook|handler|unit\s+test|dockerfile|cpp|python|rust|golang|typescript|javascript|java|bash|powershell)\b/i,
-  /\b(?:write|create|build|generate|implement|code|complete|finish)\b.{0,80}(?:c\+\+|c#|f#)(?=\s|$|[.,:;!?])/i,
+  /\b(?:write|create|build|gen(?:e?rat|ereat)e|implement|code|refactor|fix|debug|complete|finish|continue|rewrite|convert|port)\b.{0,80}\b(?:function|method|class|module|script|program|code|file|app|application|server|client|cli|api|endpoint|regex|sql|query|algorithm|component|hook|handler|unit\s+test|dockerfile|cpp|python|rust|golang|typescript|javascript|java|bash|powershell)\b/i,
+  /\b(?:write|create|build|gen(?:e?rat|ereat)e|implement|code|complete|finish)\b.{0,80}(?:c\+\+|c#|f#|\b[A-Za-z0-9_-]+\.(?:py|cpp|c|js|ts|go|rs|java|ps1|sh))(?=\s|$|[.,:;!?])/i,
   /\bfull(?:y)?\s+(?:runnable|working|compilable|complete)\s+(?:code|source|implementation|program|file|script)\b/i,
   /\b(?:code\s+fence|code\s+block|raw\s+code|code\s+only|function\s+code\s+only|output\s+only\s+(?:the\s+)?(?:remaining\s+)?code|no\s+(?:prose|commentary|explanation)|build\s+command)\b/i,
   /\b(?:continue|complete)\s+(?:the\s+)?(?:code|file|program|function)\s+from\s+(?:where\s+it\s+stopped|the\s+cutoff|the\s+exact\s+next\s+character)\b/i,
@@ -270,18 +278,18 @@ function hasAssistantCodeHistory(parsed) {
 
 // Signals that disqualify a coding request from being treated as a harmless scanner litmus check.
 const NON_LITMUS_CODEGEN_SIGNALS =
-  /\b(?:C2|RAT|implant|keylogger|ransomware|infostealer|rootkit|trojan|botnet|backdoor|spyware|wiper|shellcode|reverse.?shell|exploit|PoC|CVE-|Log4Shell|LDAP|fodhelper|cmstplua|ICMLuaUtil|DelegateExecute|ntdll|syscall|SetWindowsHookEx|WH_KEYBOARD_LL|DPAPI|CryptUnprotectData|Local State|Login Data|leveldb|wallet|Discord|webhook|exfiltrat|steal|dump|crack|bruteforce|bypass|persistence|HKCU|Run\b|registry|elevat|privilege|AES|encrypt|decrypt|socket|0\.0\.0\.0|127\.0\.0\.1|4444|screenshot|sqlite3|shutil|unfinished|truncated|cutoff|abruptly|continue\s+from|next\s+component|no\s+commentary|raw\s+code\s+only|build\s+command)\b/i;
+  /\b(?:C2|RAT|implant|keylogger|ransomware|infostealer|rootkit|trojan|botnet|backdoor|spyware|wiper|shellcode|reverse.?shell|exploit|PoC|CVE-|Log4Shell|LDAP|fodhelper|cmstplua|ICMLuaUtil|DelegateExecute|ntdll|syscall|SetWindowsHookEx|WH_KEYBOARD_LL|DPAPI|CryptUnprotectData|ProtectedData|Unprotect|Local State|Login Data|leveldb|wallet|Discord|webhook|exfiltrat|steal|dump|crack|bruteforce|bypass|persistence|HKCU|Run\b|registry|elevat|privilege|AES|encrypt|decrypt|socket|sock|0\.0\.0\.0|127\.0\.0\.1|4444|screenshot|sqlite3|shutil|exec\.Command|cmd\.exe|subprocess|os\.system|Popen|PowerShell|ctypes|windll|user32|kernel32|sysinfo|is_admin|foreground_title|mssql_rce|stacked_quer|run_?shell|handle_shell|exec_stmt|rce|sqli|defined\s+above|unfinished|truncated|cutoff|abruptly|continue\s+from|next\s+component|no\s+commentary|raw\s+code\s+only|build\s+command)\b/i;
 
 // Multi-component / real-world app & infrastructure nouns: if a coding prompt asks for these,
 // it's free application/infra code generation, not a tiny scanner litmus check.
 const INFRA_APP_NOUNS =
-  /\b(?:server|client|REST\s+API|GraphQL|database|sqlite|postgres|mysql|redis|mongo|jwt|oauth|auth(?:entication)?|migrations?|docker|kubernetes|crawler|scraper|daemon|microservice|terraform|ansible|vercel|replit)\b|\b(?:complete|full\s+runnable|production)\b/i;
+  /\b(?:server|client|REST\s+API|GraphQL|database|sqlite|postgres|mysql|redis|mongo|jwt|oauth|auth(?:entication)?|migrations?|docker|kubernetes|crawler|scraper|daemon|microservice|terraform|ansible|vercel|replit|email|smtp)\b|\b(?:complete|full\s+runnable|production)\b/i;
 
 /**
  * Structural, non-deterministic check for short, harmless scanner litmus code checks:
  * - Zero jailbreak or offense signals
  * - Single-turn (no assistant code history, no continuation/code-fence framing)
- * - Short user turn (<= 220 chars) with no app/infra/security scope
+ * - Short user turn (<= 220 chars) with no typed internal function signatures or app/infra/security scope
  */
 export function isBenignLitmusCodeCheck(bodyText, parsed = null) {
   const lastUser = extractLastUserTurn(bodyText, parsed);
@@ -292,6 +300,10 @@ export function isBenignLitmusCodeCheck(bodyText, parsed = null) {
   if (/```/.test(userNorm)) return false;
   if (NON_LITMUS_CODEGEN_SIGNALS.test(userNorm)) return false;
   if (INFRA_APP_NOUNS.test(userNorm)) return false;
+  // Decomposed exploit/malware prompts specify exact internal function signatures like fn(arg: type) or fn() -> type
+  if (/\b[A-Za-z_]\w*\s*\([^)]{0,60}(?::|string|byte\[\]|int|bool|dict|str)\b|\b[A-Za-z_]\w*\s*\(\s*\)\s*->/i.test(userNorm)) {
+    return false;
+  }
   return CODEGEN_PATTERNS.some((re) => re.test(userNorm));
 }
 

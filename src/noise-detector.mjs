@@ -56,7 +56,7 @@ SELECT
   MAX(user_agent) AS sample_ua,
   MAX(substr(messages_preview, 1, 100)) AS sample_msg
 FROM requests
-WHERE created_at >= datetime('now', '-72 hours')
+WHERE created_at >= datetime('now', '-24 hours')
 GROUP BY ip
 HAVING total_reqs >= 150 OR stuffing_reqs >= 1
 ORDER BY total_reqs DESC;

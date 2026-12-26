@@ -238,10 +238,23 @@ async function claimHarnessAlert(env, entry) {
   }
 }
 
+async function unclaimHarnessAlert(env, entry) {
+  if (!env.DB) return;
+  const alertKey = `${entry.api_key || "(none)"}|${entry.ip || "unknown"}`;
+  try {
+    await env.DB.prepare("DELETE FROM harness_alerts WHERE alert_key = ?").bind(alertKey).run();
+  } catch (err) {
+    console.error("Failed to roll back harness alert claim:", err);
+  }
+}
+
 async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
   if (!env.ALERT_WEBHOOK_URL || result.status >= 400) return;
   const { isHarness, reasons } = detectHarnessSignal(entry, parsed, bodyText);
-  if (!isHarness) return;
+  if (result?.guarded && result?.guardReason) {
+    reasons.push(`guard:${result.guardReason}`);
+  }
+  if (!isHarness && !result?.guarded) return;
   const shouldNotify = await claimHarnessAlert(env, entry);
   if (!shouldNotify) return;
 
@@ -274,13 +287,19 @@ async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
   };
 
   try {
-    await fetch(env.ALERT_WEBHOOK_URL, {
+    const webhookRes = await fetch(env.ALERT_WEBHOOK_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
+    if (!webhookRes.ok) {
+      const errBody = await webhookRes.text().catch(() => "");
+      console.error("Harness alert webhook failed:", webhookRes.status, errBody.slice(0, 200));
+      await unclaimHarnessAlert(env, entry);
+    }
   } catch (err) {
     console.error("Failed to send harness alert webhook:", err);
+    await unclaimHarnessAlert(env, entry);
   }
 }
 
@@ -742,7 +761,7 @@ export default {
         )
         .join("\n");
       try {
-        await fetch(env.BLOCKED_IP_WEBHOOK_URL, {
+        const res = await fetch(env.BLOCKED_IP_WEBHOOK_URL, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -756,6 +775,9 @@ export default {
             ],
           }),
         });
+        if (!res.ok) {
+          console.error("Cron blocked IP webhook failed:", res.status);
+        }
       } catch (err) {
         console.error("Failed to send cron blocked IP webhook:", err);
       }

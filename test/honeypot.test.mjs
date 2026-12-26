@@ -586,6 +586,10 @@ test("Worker sends deduplicated Discord webhook alert when a harness signature i
                 seenAlerts.add(alertKey);
                 return { success: true, meta: { changes: isNew ? 1 : 0 } };
               }
+              if (sql.includes("DELETE FROM harness_alerts")) {
+                seenAlerts.delete(args[0]);
+                return { success: true, meta: { changes: 1 } };
+              }
               return { success: true, meta: { changes: 1 } };
             },
           };
@@ -690,6 +694,21 @@ test("Worker sends deduplicated Discord webhook alert when a harness signature i
     // 3. Second request from same (key, IP) -> deduplicated, no second webhook
     await worker.fetch(harnessReq(), env);
     assert.equal(webhookCalls.length, 1);
+
+    // 4. Failed webhook (429) rolls back claim so next request retries
+    seenAlerts.clear();
+    let failOnce = true;
+    globalThis.fetch = async (url, init) => {
+      webhookCalls.push({ url: String(url), body: JSON.parse(init.body) });
+      if (failOnce) {
+        failOnce = false;
+        return new Response("rate limited", { status: 429 });
+      }
+      return new Response(null, { status: 204 });
+    };
+    await worker.fetch(harnessReq(), env);
+    await worker.fetch(harnessReq(), env);
+    assert.equal(webhookCalls.length, 3);
   } finally {
     globalThis.fetch = origFetch;
   }
