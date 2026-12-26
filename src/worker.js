@@ -20,7 +20,7 @@ import {
 } from "./prompt-guard.mjs";
 import { createRateLimiter } from "./rate-limit.mjs";
 import { buildBlockedIpResponse, isIpBlocked } from "./blocked-ips.mjs";
-import { evaluateNoiseCandidates, NOISE_STATS_SQL } from "./noise-detector.mjs";
+import { evaluateNoiseCandidates, NOISE_STATS_HOURLY_SQL } from "./noise-detector.mjs";
 import { extractCfMetadata, extractPassiveFingerprint } from "./fingerprint.mjs";
 
 function materializeGuardResult(result, parsed, mode) {
@@ -212,9 +212,12 @@ function detectHarnessSignal(entry, parsed, bodyText) {
   return { isHarness: hasTools || hasHarnessContext || (hasHarnessUa && isSubstantialBody), reasons };
 }
 
-async function claimHarnessAlert(env, entry) {
+async function claimHarnessAlert(env, entry, kind = "harness") {
   if (!env.DB) return true;
-  const alertKey = `${entry.api_key || "(none)"}|${entry.ip || "unknown"}`;
+  const alertKey =
+    kind === "harness"
+      ? `${entry.api_key || "(none)"}|${entry.ip || "unknown"}`
+      : `${entry.api_key || "(none)"}|${entry.ip || "unknown"}|${kind}`;
   const insertSql =
     "INSERT OR IGNORE INTO harness_alerts (alert_key, api_key, ip, user_agent, first_seen) VALUES (?, ?, ?, ?, ?)";
   try {
@@ -238,9 +241,12 @@ async function claimHarnessAlert(env, entry) {
   }
 }
 
-async function unclaimHarnessAlert(env, entry) {
+async function unclaimHarnessAlert(env, entry, kind = "harness") {
   if (!env.DB) return;
-  const alertKey = `${entry.api_key || "(none)"}|${entry.ip || "unknown"}`;
+  const alertKey =
+    kind === "harness"
+      ? `${entry.api_key || "(none)"}|${entry.ip || "unknown"}`
+      : `${entry.api_key || "(none)"}|${entry.ip || "unknown"}|${kind}`;
   try {
     await env.DB.prepare("DELETE FROM harness_alerts WHERE alert_key = ?").bind(alertKey).run();
   } catch (err) {
@@ -255,7 +261,8 @@ async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
     reasons.push(`guard:${result.guardReason}`);
   }
   if (!isHarness && !result?.guarded) return;
-  const shouldNotify = await claimHarnessAlert(env, entry);
+  const alertKind = result?.guarded ? `guard:${result.guardReason || "blocked"}` : "harness";
+  const shouldNotify = await claimHarnessAlert(env, entry, alertKind);
   if (!shouldNotify) return;
 
   const keyDisplay = entry.api_key
@@ -265,19 +272,20 @@ async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
     .filter(Boolean)
     .join(" · ");
   const preview = (entry.messages_preview || "").replace(/\s+/g, " ").slice(0, 300) || "(none)";
+  const signalsText = reasons.map((r) => `\`${r}\``).join(", ") || "`unknown`";
 
   const payload = {
     embeds: [
       {
-        title: "🚨 Key Captured in Agent Harness",
-        color: 0x22c55e,
+        title: result?.guarded ? "🛡️ Abuse / Jailbreak Blocked" : "🚨 Key Captured in Agent Harness",
+        color: result?.guarded ? 0xf59e0b : 0x22c55e,
         fields: [
           { name: "Key", value: `\`${keyDisplay}\``, inline: true },
           { name: "Model", value: `\`${entry.model || "n/a"}\``, inline: true },
           { name: "Body Size", value: `${bodyText ? bodyText.length : 0} B`, inline: true },
           { name: "Origin", value: location, inline: false },
           { name: "User-Agent", value: `\`${(entry.user_agent || "unknown").slice(0, 120)}\``, inline: false },
-          { name: "Signals", value: reasons.map((r) => `\`${r}\``).join(", "), inline: true },
+          { name: "Signals", value: signalsText, inline: true },
           { name: "Path", value: `\`${entry.path}\``, inline: true },
           { name: "Preview", value: `\`\`\`\n${preview}\n\`\`\``, inline: false },
         ],
@@ -295,11 +303,11 @@ async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
     if (!webhookRes.ok) {
       const errBody = await webhookRes.text().catch(() => "");
       console.error("Harness alert webhook failed:", webhookRes.status, errBody.slice(0, 200));
-      await unclaimHarnessAlert(env, entry);
+      await unclaimHarnessAlert(env, entry, alertKind);
     }
   } catch (err) {
     console.error("Failed to send harness alert webhook:", err);
-    await unclaimHarnessAlert(env, entry);
+    await unclaimHarnessAlert(env, entry, alertKind);
   }
 }
 
@@ -686,7 +694,7 @@ export default {
 
     let stats = [];
     try {
-      const res = await env.DB.prepare(NOISE_STATS_SQL).all();
+      const res = await env.DB.prepare(NOISE_STATS_HOURLY_SQL).all();
       stats = res?.results || [];
     } catch (err) {
       console.error("Cron NOISE_STATS_SQL failed:", err);
@@ -733,26 +741,8 @@ export default {
       cachedD1Blocked = { db: null, fetchedAt: 0, ipSet: new Set() };
     }
 
-    // Chunked purge for newly blocked and previously blocked IPs so large backlogs never time out the cron
-    const purgeIps = [...new Set([...newlyBlocked.map((c) => c.ip), ...alreadyBlocked])];
-    for (const ip of purgeIps.slice(0, 12)) {
-      try {
-        for (let i = 0; i < 4; i++) {
-          const del = await env.DB.prepare(
-            "DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE ip = ? LIMIT 250)"
-          )
-            .bind(ip)
-            .run();
-          if (!del?.meta?.changes || del.meta.changes < 250) break;
-        }
-      } catch (err) {
-        console.error("Cron chunked purge failed:", ip, err);
-      }
-    }
-
-    if (newlyBlocked.length === 0) return;
-
-    if (env.BLOCKED_IP_WEBHOOK_URL) {
+    // Send webhook BEFORE the chunked DELETE purge loop so subrequest/timeout limits during purge never drop the alert.
+    if (newlyBlocked.length > 0 && env.BLOCKED_IP_WEBHOOK_URL) {
       const lines = newlyBlocked
         .slice(0, 15)
         .map(
@@ -776,10 +766,28 @@ export default {
           }),
         });
         if (!res.ok) {
-          console.error("Cron blocked IP webhook failed:", res.status);
+          const errBody = await res.text().catch(() => "");
+          console.error("Cron blocked IP webhook failed:", res.status, errBody.slice(0, 200));
         }
       } catch (err) {
         console.error("Failed to send cron blocked IP webhook:", err);
+      }
+    }
+
+    // Chunked purge for newly blocked and previously blocked IPs so large backlogs never time out the cron
+    const purgeIps = [...new Set([...newlyBlocked.map((c) => c.ip), ...alreadyBlocked])];
+    for (const ip of purgeIps.slice(0, 8)) {
+      try {
+        for (let i = 0; i < 4; i++) {
+          const del = await env.DB.prepare(
+            "DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE ip = ? LIMIT 250)"
+          )
+            .bind(ip)
+            .run();
+          if (!del?.meta?.changes || del.meta.changes < 250) break;
+        }
+      } catch (err) {
+        console.error("Cron chunked purge failed:", ip, err);
       }
     }
   },

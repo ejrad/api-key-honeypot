@@ -1,4 +1,5 @@
-export const NOISE_STATS_SQL = `
+export function buildNoiseStatsSql(windowExpr = "-24 hours") {
+  return `
 SELECT
   ip,
   MAX(country) AS country,
@@ -56,11 +57,15 @@ SELECT
   MAX(user_agent) AS sample_ua,
   MAX(substr(messages_preview, 1, 100)) AS sample_msg
 FROM requests
-WHERE created_at >= datetime('now', '-24 hours')
+WHERE created_at >= datetime('now', '${windowExpr}')
 GROUP BY ip
 HAVING total_reqs >= 150 OR stuffing_reqs >= 1
 ORDER BY total_reqs DESC;
 `;
+}
+
+export const NOISE_STATS_SQL = buildNoiseStatsSql("-24 hours");
+export const NOISE_STATS_HOURLY_SQL = buildNoiseStatsSql("-1 hour");
 
 export function evaluateNoiseCandidates(
   ipStats,
