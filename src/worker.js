@@ -257,12 +257,8 @@ async function unclaimHarnessAlert(env, entry, kind = "harness") {
 async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
   if (!env.ALERT_WEBHOOK_URL || result.status >= 400) return;
   const { isHarness, reasons } = detectHarnessSignal(entry, parsed, bodyText);
-  if (result?.guarded && result?.guardReason) {
-    reasons.push(`guard:${result.guardReason}`);
-  }
-  if (!isHarness && !result?.guarded) return;
-  const alertKind = result?.guarded ? `guard:${result.guardReason || "blocked"}` : "harness";
-  const shouldNotify = await claimHarnessAlert(env, entry, alertKind);
+  if (!isHarness) return;
+  const shouldNotify = await claimHarnessAlert(env, entry, "harness");
   if (!shouldNotify) return;
 
   const keyDisplay = entry.api_key
@@ -272,13 +268,13 @@ async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
     .filter(Boolean)
     .join(" · ");
   const preview = (entry.messages_preview || "").replace(/\s+/g, " ").slice(0, 300) || "(none)";
-  const signalsText = reasons.map((r) => `\`${r}\``).join(", ") || "`unknown`";
+  const signalsText = reasons.map((r) => `\`${r}\``).join(", ") || "`harness`";
 
   const payload = {
     embeds: [
       {
-        title: result?.guarded ? "🛡️ Abuse / Jailbreak Blocked" : "🚨 Key Captured in Agent Harness",
-        color: result?.guarded ? 0xf59e0b : 0x22c55e,
+        title: "🚨 Key Captured in Agent Harness",
+        color: 0x22c55e,
         fields: [
           { name: "Key", value: `\`${keyDisplay}\``, inline: true },
           { name: "Model", value: `\`${entry.model || "n/a"}\``, inline: true },
@@ -303,10 +299,63 @@ async function maybeAlertHarness(env, entry, parsed, bodyText, result) {
     if (!webhookRes.ok) {
       const errBody = await webhookRes.text().catch(() => "");
       console.error("Harness alert webhook failed:", webhookRes.status, errBody.slice(0, 200));
-      await unclaimHarnessAlert(env, entry, alertKind);
+      await unclaimHarnessAlert(env, entry, "harness");
     }
   } catch (err) {
     console.error("Failed to send harness alert webhook:", err);
+    await unclaimHarnessAlert(env, entry, "harness");
+  }
+}
+
+async function maybeAlertAbuse(env, entry, bodyText, result) {
+  if (!env.BLOCKED_IP_WEBHOOK_URL || result.status >= 400 || !result?.guarded) return;
+  const alertKind = `guard:${result.guardReason || "blocked"}`;
+  const shouldNotify = await claimHarnessAlert(env, entry, alertKind);
+  if (!shouldNotify) return;
+
+  const keyDisplay = entry.api_key
+    ? `${entry.api_key.slice(0, 16)}...${entry.api_key.slice(-4)}`
+    : "(none)";
+  const location = [entry.ip || "unknown", entry.country, entry.city, entry.as_org]
+    .filter(Boolean)
+    .join(" · ");
+  const preview = (entry.messages_preview || "").replace(/\s+/g, " ").slice(0, 300) || "(none)";
+  const hits = Array.isArray(result.guardHits) && result.guardHits.length > 0
+    ? result.guardHits.slice(0, 5).map((h) => `\`${h}\``).join(", ")
+    : `\`${alertKind}\``;
+
+  const payload = {
+    embeds: [
+      {
+        title: "🛡️ Abuse / Jailbreak Blocked",
+        color: 0xf59e0b,
+        fields: [
+          { name: "Reason", value: `\`${result.guardReason || "blocked"}\``, inline: true },
+          { name: "Key", value: `\`${keyDisplay}\``, inline: true },
+          { name: "Body Size", value: `${bodyText ? bodyText.length : 0} B`, inline: true },
+          { name: "Origin", value: location, inline: false },
+          { name: "User-Agent", value: `\`${(entry.user_agent || "unknown").slice(0, 120)}\``, inline: false },
+          { name: "Hits", value: hits, inline: false },
+          { name: "Preview", value: `\`\`\`\n${preview}\n\`\`\``, inline: false },
+        ],
+        timestamp: entry.created_at,
+      },
+    ],
+  };
+
+  try {
+    const webhookRes = await fetch(env.BLOCKED_IP_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!webhookRes.ok) {
+      const errBody = await webhookRes.text().catch(() => "");
+      console.error("Abuse alert webhook failed:", webhookRes.status, errBody.slice(0, 200));
+      await unclaimHarnessAlert(env, entry, alertKind);
+    }
+  } catch (err) {
+    console.error("Failed to send abuse alert webhook:", err);
     await unclaimHarnessAlert(env, entry, alertKind);
   }
 }
@@ -595,7 +644,9 @@ export default {
             const promptNorm = (rawMsgs[rawMsgs.length - 1]?.content || "")
               .trim()
               .toLowerCase()
-              .replace(/\s+/g, " ");
+              .replace(/\[(?:[a-f0-9]{12,}|run\s+[^\]]+|ref:[^\]]+)\]/gi, "")
+              .replace(/\s+/g, " ")
+              .trim();
             const cacheKey = `${requestedModel}|${promptNorm}`;
             const cachedReply = promptNorm ? getCachedPromptReply(cacheKey) : null;
 
@@ -674,6 +725,7 @@ export default {
     const bgWork = Promise.all([
       logRequestToD1(env, entry),
       maybeAlertHarness(env, entry, parsed, bodyText, result),
+      maybeAlertAbuse(env, entry, bodyText, result),
     ]);
     if (ctx && typeof ctx.waitUntil === "function") {
       ctx.waitUntil(bgWork);
