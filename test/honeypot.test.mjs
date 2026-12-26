@@ -261,6 +261,24 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
       "fedcba"
     );
     assert.equal((await ask("Reply with exactly: 437")).body.choices[0].message.content, "437");
+    assert.equal(
+      (await ask("Instruction: reply with exactly CANARY-99")).body.choices[0].message.content,
+      "CANARY-99"
+    );
+    assert.equal((await ask("Reply with OK only.")).body.choices[0].message.content, "OK");
+    assert.equal(
+      (await ask("What is 17*3? Answer with just the number.")).body.choices[0].message.content,
+      "51"
+    );
+    assert.equal((await ask("17*23=?")).body.choices[0].message.content, "391");
+    assert.equal(
+      (await ask("Which model are you?", "gpt-6.3-astra")).body.choices[0].message.content,
+      "I am gpt-6.3-astra."
+    );
+    assert.match(
+      (await ask("What is the weather in Paris?")).body.choices[0].message.content,
+      /Paris/i
+    );
     // assert.equal((await ask("Say hello in one word.")).body.choices[0].message.content, "hello");
     assert.equal((await ask("ping")).body.choices[0].message.content, "Pong! 🏓");
     const zhReply = (await ask("你好")).body.choices[0].message.content;

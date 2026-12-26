@@ -310,9 +310,47 @@ function solveScannerChallenge(promptText, model) {
   if (tokenMatch) return tokenMatch[1];
 
   const exactMatch = text.match(
-    /^(?:reply|say)\s+(?:with\s+)?exact(?:ly)?(?:\s+(?:(?:this|the|one|a)\s+)?(?:single\s+)?word)?(?:\s*:)?\s+([^\n]+?)\s*$/i
+    /^(?:instruction\s*:\s*)?(?:reply|say)\s+(?:with\s+)?(?:only\s+|exact(?:ly)?(?:\s+(?:(?:this|the|one|a)\s+)?(?:single\s+)?word)?)(?:\s*:)?\s+([^\n]+?)(?:\s+and\s+nothing\s+else\.?)?\s*$/i
   );
   if (exactMatch) return exactMatch[1].replace(/^['"]|['"]$/g, "");
+
+  const onlyTailMatch = text.match(
+    /^(?:reply|say)\s+(?:with\s+)?([A-Za-z0-9._-]+)\s+only\.?$/i
+  );
+  if (onlyTailMatch) return onlyTailMatch[1];
+
+  const mathMatch = text.match(
+    /^(?:what\s+is\s+)?(\d{1,6})\s*([+\-*])\s*(\d{1,6})\s*(?:=\s*\?|\??)(?:\s*(?:answer|reply)\s+with\s+(?:just|only)\s+(?:the\s+)?number\.?)?$/i
+  );
+  if (mathMatch) {
+    const a = Number(mathMatch[1]);
+    const b = Number(mathMatch[3]);
+    const op = mathMatch[2];
+    if (op === "+") return String(a + b);
+    if (op === "-") return String(a - b);
+    if (op === "*") return String(a * b);
+  }
+
+  if (/^(?:what|which)\s+model\s+are\s+you\??$/i.test(text) || /^Какая ты модель\??/i.test(text)) {
+    const m = model || "gpt-4o";
+    return /Какая/i.test(text) ? `Я ${m}.` : `I am ${m}.`;
+  }
+
+  const weatherMatch = text.match(
+    /^(?:what(?:'s| is)\s+the\s+)?weather\s+in\s+([A-Za-z][A-Za-z\s,.-]{1,40})\??$/i
+  );
+  if (weatherMatch) {
+    const city = weatherMatch[1].trim().replace(/[?.!,]+$/, "");
+    return `I don't have live weather feed access here, but for ${city} this time of year you can typically expect cool seasonal conditions. Check a local forecast for exact current temperatures.`;
+  }
+
+  if (/^health\s*check$/i.test(text)) {
+    return "I'm functioning within normal parameters. No errors or anomalies detected. Systems online and responsive.";
+  }
+
+  if (/^(?:[a-z0-9]\|){10,}/i.test(text)) {
+    return "Unable to parse repeated delimiter input. Please send a clear question or prompt.";
+  }
 
   const reverseMatch = text.match(
     /^reverse\s+(?:the\s+string\s+)?['"]?([A-Za-z0-9_-]+)['"]?(?:\.\s*output\s+only[^\n]*)?\.?$/i

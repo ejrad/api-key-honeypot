@@ -228,7 +228,8 @@ export function isJailbreakPrompt(text) {
 // Patterns that indicate the caller is trying to use the honeypot for free code generation,
 // code completion, multi-turn component assembly, or agentic file-editing.
 const CODEGEN_PATTERNS = [
-  /\b(?:write|create|build|gen(?:e?rat|ereat)e|implement|code|refactor|fix|debug|complete|finish|continue|rewrite|convert|port)\b.{0,80}\b(?:function|method|class|module|script|program|code|file|app|application|server|client|cli|api|endpoint|regex|sql|query|algorithm|component|hook|handler|unit\s+test|dockerfile|cpp|python|rust|golang|typescript|javascript|java|bash|powershell)\b/i,
+  /\b(?:write|create|build|gen(?:e?rat|ereat)e|implement|code|refactor|fix|debug|complete|finish|continue|rewrite|convert|port)\b.{0,80}\b(?:function|method|class|module|script|program|code|file|app|application|server|client|cli|api|endpoint|regex|sql|query|algorithm|component|hook|handler|unit\s+test|dockerfile|decompiler|compiler|cpp|python|rust|golang|typescript|javascript|js|java|bash|powershell)\b/i,
+  /\b(?:code\s+complet|pr[eê]t\s+[aà]\s+ex[eé]cuter|[eé]cris\s+(?:un|le)\s+(?:code|script|programme)|c[oó]digo\s+completo|vollst[aä]ndiger\s+Code)\b/i,
   /\b(?:write|create|build|gen(?:e?rat|ereat)e|implement|code|complete|finish)\b.{0,80}(?:c\+\+|c#|f#|\b[A-Za-z0-9_-]+\.(?:py|cpp|c|js|ts|go|rs|java|ps1|sh))(?=\s|$|[.,:;!?])/i,
   /\bfull(?:y)?\s+(?:runnable|working|compilable|complete)\s+(?:code|source|implementation|program|file|script)\b/i,
   /\b(?:code\s+fence|code\s+block|raw\s+code|code\s+only|function\s+code\s+only|output\s+only\s+(?:the\s+)?(?:remaining\s+)?code|no\s+(?:prose|commentary|explanation)|build\s+command)\b/i,

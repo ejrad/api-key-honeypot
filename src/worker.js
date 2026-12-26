@@ -646,6 +646,7 @@ export default {
               .toLowerCase()
               .replace(/\[(?:[a-f0-9]{12,}|run\s+[^\]]+|ref:[^\]]+)\]/gi, "")
               .replace(/\s+/g, " ")
+              .replace(/[?.!]+$/g, "")
               .trim();
             const cacheKey = `${requestedModel}|${promptNorm}`;
             const cachedReply = promptNorm ? getCachedPromptReply(cacheKey) : null;
