@@ -1,4 +1,7 @@
-export function buildNoiseStatsSql(windowExpr = "-24 hours") {
+export function buildNoiseStatsSql(
+  whereClause = "created_at >= datetime('now', '-24 hours')",
+  havingClause = "total_reqs >= 50 OR stuffing_reqs >= 1"
+) {
   return `
 SELECT
   ip,
@@ -55,17 +58,22 @@ SELECT
     THEN 1 ELSE 0
   END) AS stuffing_reqs,
   MAX(user_agent) AS sample_ua,
-  MAX(substr(messages_preview, 1, 100)) AS sample_msg
+  MAX(substr(messages_preview, 1, 100)) AS sample_msg,
+  MIN(created_at) AS first_seen,
+  MAX(created_at) AS last_seen
 FROM requests
-WHERE created_at >= datetime('now', '${windowExpr}')
+WHERE ${whereClause}
 GROUP BY ip
-HAVING total_reqs >= 150 OR stuffing_reqs >= 1
+HAVING ${havingClause}
 ORDER BY total_reqs DESC;
 `;
 }
 
-export const NOISE_STATS_SQL = buildNoiseStatsSql("-24 hours");
-export const NOISE_STATS_HOURLY_SQL = buildNoiseStatsSql("-1 hour");
+export const NOISE_STATS_SQL = buildNoiseStatsSql();
+export const NOISE_STATS_HOURLY_SQL = buildNoiseStatsSql(
+  "ip IN (SELECT DISTINCT ip FROM requests WHERE created_at >= datetime('now', '-1 hour') AND ip IS NOT NULL)",
+  "total_reqs >= 50 OR stuffing_reqs >= 1 OR (harness_hits = 0 AND first_seen <= datetime('now', '-7 days'))"
+);
 
 export function evaluateNoiseCandidates(
   ipStats,
@@ -77,6 +85,9 @@ export function evaluateNoiseCandidates(
     minStuffingReqs = 5,
     minStuffingBytes = 500_000,
     maxScraperKeys = 2,
+    minAgedRequests = 5,
+    maxAgeDays = 7,
+    nowMs = Date.now(),
   } = {}
 ) {
   const candidates = [];
@@ -92,6 +103,8 @@ export function evaluateNoiseCandidates(
     const smallReqs = Number(row.small_reqs || 0);
     const harnessHits = Number(row.harness_hits || 0);
     const stuffingReqs = Number(row.stuffing_reqs || 0);
+    const firstSeenMs = row.first_seen ? Date.parse(row.first_seen) : NaN;
+    const ageDays = Number.isFinite(firstSeenMs) ? (nowMs - firstSeenMs) / 86_400_000 : 0;
 
     const smallRatio = totalReqs > 0 ? smallReqs / totalReqs : 0;
     const isSingleTargetFlood = uniqueKeys <= maxScraperKeys;
@@ -101,17 +114,25 @@ export function evaluateNoiseCandidates(
       isSingleTargetFlood &&
       maxBlen <= maxBodyBytes &&
       smallRatio >= minSmallRatio;
+    const isAgedPureNoise =
+      harnessHits === 0 &&
+      ageDays >= maxAgeDays &&
+      totalReqs >= minAgedRequests &&
+      maxBlen <= maxBodyBytes &&
+      smallRatio >= minSmallRatio;
     const isStuffer =
       harnessHits === 0 &&
       stuffingReqs >= minStuffingReqs &&
       totalBodyBytes >= minStuffingBytes;
 
-    if (!isPureNoise && !isStuffer) continue;
+    if (!isPureNoise && !isAgedPureNoise && !isStuffer) continue;
 
-    const kind = isStuffer ? "stuffing" : "pure_noise";
+    const kind = isStuffer ? "stuffing" : isPureNoise ? "pure_noise" : "aged_pure_noise";
     const reason = isStuffer
       ? `stuffing: ${stuffingReqs} filler reqs, ${Math.round(totalBodyBytes / 1024)} KB, 0 harness signals`
-      : `pure_noise: ${totalReqs} reqs (${uniqueKeys || 1} key(s)), max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`;
+      : isPureNoise
+        ? `pure_noise: ${totalReqs} reqs (${uniqueKeys || 1} key(s)), max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`
+        : `aged_pure_noise: ${totalReqs} reqs over ${Math.floor(ageDays)}d, max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`;
 
     candidates.push({
       ip,

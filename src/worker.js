@@ -770,9 +770,9 @@ export default {
       }
     } catch {}
 
-    const candidates = evaluateNoiseCandidates(stats, alertIps).filter(
-      (c) => !alreadyBlocked.has(c.ip)
-    );
+    const candidates = evaluateNoiseCandidates(stats, alertIps, {
+      minRequests: 50,
+    }).filter((c) => !alreadyBlocked.has(c.ip));
 
     const now = new Date().toISOString();
     const newlyBlocked = [];
