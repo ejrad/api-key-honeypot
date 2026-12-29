@@ -62,8 +62,9 @@ function materializeGuardResult(result, parsed, mode) {
 }
 
 const MAX_BODY_CHARS = 512 * 1024;
-const rateLimiter = createRateLimiter({ maxRequests: 20, windowMs: 10_000 });
-const aiIpLimiter = createRateLimiter({ maxRequests: 10, windowMs: 60 * 60 * 1000 });
+const rateLimiter = createRateLimiter({ maxRequests: 40, windowMs: 10_000 });
+const aiIpLimiter = createRateLimiter({ maxRequests: 25, windowMs: 60 * 60 * 1000 });
+const aiIpDailyLimiter = createRateLimiter({ maxRequests: 50, windowMs: 24 * 60 * 60 * 1000 });
 const PROMPT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_PROMPT_CACHE = 500;
 const aiPromptCache = new Map();
@@ -653,8 +654,8 @@ export default {
 
             if (cachedReply) {
               result = formatAiResult(result, parsed, mode, cachedReply);
-            } else if (!aiIpLimiter.check(clientIp).allowed) {
-              // 10/ip/hr AI cap reached: fall back to plausible canned mock reply
+            } else if (!aiIpLimiter.check(clientIp).allowed || !aiIpDailyLimiter.check(clientIp).allowed) {
+              // 25/ip/hr or 50/ip/24h AI cap reached: fall back to natural mock reply
             } else {
               const today = new Date().toISOString().slice(0, 10);
               const litmusCodeOk = isBenignLitmusCodeCheck(bodyText, parsed);

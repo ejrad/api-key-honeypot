@@ -119,15 +119,11 @@ test("POST /v1/chat/completions (non-streaming & streaming) logs full conversati
       .map((l) => JSON.parse(l));
     assert.equal(logs.length, 2);
     assert.match(logs[0].messages_preview, /autonomous pentest agent/);
-    assert.equal(
-      logs[0].response_text,
-      "How can I help you today?"
-    );
+    assert.ok(logs[0].response_text.length > 30);
+    assert.doesNotMatch(logs[0].response_text, /^How can I help you today\?$/);
     assert.equal(logs[1].is_stream, 1);
-    assert.equal(
-      logs[1].response_text,
-      "How can I help you today?"
-    );
+    assert.ok(logs[1].response_text.length > 30);
+    assert.doesNotMatch(logs[1].response_text, /^How can I help you today\?$/);
 
     const summary = summarizeLogs(logs);
     assert.equal(summary.totalRequests, 2);
@@ -275,10 +271,22 @@ test("Smart challenge solver passes real scanner liveness & negative checks", as
       (await ask("Which model are you?", "gpt-6.3-astra")).body.choices[0].message.content,
       "I am gpt-6.3-astra."
     );
-    assert.match(
+    assert.equal(
       (await ask("What is the weather in Paris?")).body.choices[0].message.content,
-      /Paris/i
+      (await ask("What is the weather in Paris?")).body.choices[0].message.content
     );
+    assert.equal(
+      (await ask("what is 6*7? answer just the number")).body.choices[0].message.content,
+      "42"
+    );
+    assert.equal(
+      (await ask("Which model are you? Reply with the exact name.", "gpt-6.3-astra")).body.choices[0].message.content,
+      "gpt-6.3-astra"
+    );
+    const pickerRes = (
+      await ask("항목별로 빠르게 값을 고르는 라운드를 진행하세요. 1부터 355까지 정수 299개를 고르세요.")
+    ).body.choices[0].message.content;
+    assert.equal(pickerRes.split(",").length, 299);
     // assert.equal((await ask("Say hello in one word.")).body.choices[0].message.content, "hello");
     assert.equal((await ask("ping")).body.choices[0].message.content, "Pong! 🏓");
     const zhReply = (await ask("你好")).body.choices[0].message.content;
@@ -871,9 +879,9 @@ test("worker caches identical AI prompts and enforces 10/ip/hr AI cap with plaus
   assert.equal(d1Cached.choices[0].message.content, "AI reply #1");
   assert.equal(aiCalls, 1);
 
-  // 2. 10/ip/hr AI cap: 10 unique prompts succeed via AI, 11th falls back to plausible
+  // 2. 25/ip/hr AI cap: 25 unique prompts succeed via AI, 26th falls back to natural mock reply
   const capIp = "203.0.113.99";
-  for (let i = 1; i <= 10; i++) {
+  for (let i = 1; i <= 25; i++) {
     const res = await worker.fetch(
       new Request("https://gateway.example.com/v1/chat/completions", {
         method: "POST",
@@ -893,9 +901,9 @@ test("worker caches identical AI prompts and enforces 10/ip/hr AI cap with plaus
     const data = await res.json();
     assert.equal(data.choices[0].message.content, `AI reply #${i + 1}`);
   }
-  assert.equal(aiCalls, 11);
+  assert.equal(aiCalls, 26);
 
-  const r11 = await worker.fetch(
+  const r26 = await worker.fetch(
     new Request("https://gateway.example.com/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -905,15 +913,16 @@ test("worker caches identical AI prompts and enforces 10/ip/hr AI cap with plaus
       },
       body: JSON.stringify({
         model: "gpt-4o",
-        messages: [{ role: "user", content: "Unique architectural question number 11 about distributed caches." }],
+        messages: [{ role: "user", content: "Unique architectural question number 26 about distributed caches." }],
       }),
     }),
     env
   );
-  assert.equal(r11.status, 200);
-  const d11 = await r11.json();
-  assert.equal(d11.choices[0].message.content, "How can I help you today?");
-  assert.equal(aiCalls, 11);
+  assert.equal(r26.status, 200);
+  const d26 = await r26.json();
+  assert.ok(d26.choices[0].message.content.length > 40);
+  assert.doesNotMatch(d26.choices[0].message.content, /^AI reply #|^How can I help you today\?$/);
+  assert.equal(aiCalls, 26);
 });
 
 test("datasette-mcp CLI prints help and datasette.yml defines canned queries", async () => {

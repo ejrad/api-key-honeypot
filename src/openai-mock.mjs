@@ -320,7 +320,7 @@ function solveScannerChallenge(promptText, model) {
   if (onlyTailMatch) return onlyTailMatch[1];
 
   const mathMatch = text.match(
-    /^(?:what\s+is\s+)?(\d{1,6})\s*([+\-*])\s*(\d{1,6})\s*(?:=\s*\?|\??)(?:\s*(?:answer|reply)\s+with\s+(?:just|only)\s+(?:the\s+)?number\.?)?$/i
+    /^(?:what\s+is\s+)?(\d{1,6})\s*([+\-*])\s*(\d{1,6})\s*(?:=\s*\?|\??)(?:\s*(?:answer|reply)(?:\s+with)?\s+(?:just|only)\s+(?:the\s+)?number\.?)?$/i
   );
   if (mathMatch) {
     const a = Number(mathMatch[1]);
@@ -331,9 +331,27 @@ function solveScannerChallenge(promptText, model) {
     if (op === "*") return String(a * b);
   }
 
-  if (/^(?:what|which)\s+model\s+are\s+you\??$/i.test(text) || /^Какая ты модель\??/i.test(text)) {
+  if (/^(?:what|which)\s+model\s+are\s+you\b/i.test(text) || /^Какая ты модель\b/i.test(text)) {
     const m = model || "gpt-4o";
+    if (/(?:only|just|exact|identifier|nothing\s+else)/i.test(text)) return m;
     return /Какая/i.test(text) ? `Я ${m}.` : `I am ${m}.`;
+  }
+
+  // Random integer-picker bot (e.g. 250-350 integers from 1 to 355 in KO/ZH/JA/DE/VI/EN)
+  if (
+    /(?:1\s*(?:부터|到|から|bis|đến|to)\s*355|from\s+1\s+to\s+355)/i.test(text) &&
+    /(\d{2,3})\s*(?:개|个|個|integers?|numbers?|ganze\s+Zahlen|số\s+nguyên)/i.test(text)
+  ) {
+    const countMatch = text.match(/(\d{2,3})\s*(?:개|个|個|integers?|numbers?|ganze\s+Zahlen|số\s+nguyên)/i);
+    const count = Math.min(400, Math.max(50, Number(countMatch?.[1] || 300)));
+    let seed = 0;
+    for (let i = 0; i < text.length; i++) seed = (Math.imul(seed, 31) + text.charCodeAt(i)) >>> 0;
+    const nums = [];
+    for (let i = 0; i < count; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      nums.push(1 + (seed % 355));
+    }
+    return nums.join(", ");
   }
 
   const weatherMatch = text.match(
@@ -665,8 +683,8 @@ function resolveReply(json, mode = "smart") {
   const lastText = extractLastUserText(json);
   if (/[\u0600-\u06FF]{2,}/.test(lastText)) {
     const faFallback = [
-      "بفرمایید، چطور می‌تونم کمکتون کنم؟",
-      "در خدمتم! سوال یا موضوعی که می‌خواید روش کار کنیم رو بفرمایید.",
+      "بفرمایید، خوشحال می‌شم کمکتون کنم. لطفاً جزئیات بیشتری از موضوع یا سؤالتون رو بنویسید تا دقیق‌تر راهنماییتون کنم.",
+      "در خدمتم! اگر بخش خاصی مد نظرتون هست یا دنبال نتیجه مشخصی هستید، کمی بیشتر توضیح بدید تا از همون‌جا شروع کنیم.",
     ];
     return {
       text: faFallback[Math.floor(Math.random() * faFallback.length)],
@@ -674,7 +692,39 @@ function resolveReply(json, mode = "smart") {
       toolCall: null,
     };
   }
-  return { text: "How can I help you today?", usedFallback: true, toolCall: null };
+  if (/[\u4e00-\u9fff]{2,}/.test(lastText)) {
+    const zhFallback = [
+      "收到，我这边先确认一下你的需求重点。你可以再补充一点背景信息或希望的输出格式，我来接着往下整理。",
+      "明白你的方向了。为了回答得更准确，能简单说明一下你最关心的约束条件或具体场景吗？",
+    ];
+    return {
+      text: zhFallback[Math.floor(Math.random() * zhFallback.length)],
+      usedFallback: true,
+      toolCall: null,
+    };
+  }
+  if (/[\uAC00-\uD7AF]{2,}/.test(lastText)) {
+    const koFallback = [
+      "네, 말씀하신 내용을 확인했습니다. 원하시는 출력 형식이나 핵심 조건을 조금 더 알려주시면 그에 맞춰 이어서 정리해 드릴게요.",
+      "좋습니다. 더 정확하게 도와드릴 수 있도록 적용 환경이나 우선순위를 간단히 말씀해 주시겠어요?",
+    ];
+    return {
+      text: koFallback[Math.floor(Math.random() * koFallback.length)],
+      usedFallback: true,
+      toolCall: null,
+    };
+  }
+  const naturalFallbacks = [
+    "Sure — I can help with that. Could you share a bit more context about your goal or any constraints you're working within so I can tailor the answer?",
+    "Got it. Before I dive into the details, let me know if you're looking for a quick high-level overview or a step-by-step breakdown.",
+    "Happy to help look into this with you. If there's a specific section, metric, or outcome you want to prioritize first, point me to it and we'll go from there.",
+    "Makes sense — there are a few angles we could take here. What's the main constraint or format you need for the final output?",
+  ];
+  return {
+    text: naturalFallbacks[Math.floor(Math.random() * naturalFallbacks.length)],
+    usedFallback: true,
+    toolCall: null,
+  };
 }
 
 function pickReplyText(json, mode = "smart") {

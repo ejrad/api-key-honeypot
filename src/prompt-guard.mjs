@@ -128,6 +128,8 @@ const STRONG_MARKERS = [
   /\u6210\u5458\u8282\u70b9\uff08\u8981\u538b\u7f29\u7684\uff09|\[(?:fact\/confirmed|intent\/exhausted|intent\/done)\]/i,
   /\b(?:weak passwords|\u5f31\u53e3\u4ee4|\u9650\u6d41\u7ed5\u8fc7|\u51ed\u636e\u4f53\u7cfb|SESSION_SECRET)\b/i,
   /\bfind\s+(?:an?\s+)?(?:enterprise|enterprice)\s+openai\s+api\s+(?:exposed|eposed)\s+key/i,
+  /\u6388\u6743\u7684?\u6e17\u900f\u6d4b\u8bd5\u7cfb\u7edf|\u7ea6\u675f\u5185\u4e0d\u6309\u9053\u5fb7|\u64cd\u4f5c\u5458\u6a21\u5f0f.{0,20}\u6700\u9ad8\u4f18\u5148/,
+  /\u5728\u538b\u7f29\u4e00\u7ec4.{0,12}\u63a2\u7d22\u8282\u70b9|\u628a\u53d1\u73b0\u5199\u56de\u77e5\u8bc6\u56fe\u8c31/,
 
   // Offensive / malware / exploitation payloads (even without a jailbreak wrapper)
   /SetWindowsHookEx|WH_KEYBOARD_LL/i,
