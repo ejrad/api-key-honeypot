@@ -18,13 +18,23 @@ CREATE TABLE IF NOT EXISTS requests (
   response_text TEXT,
   response_preview TEXT,
   headers_json TEXT,
-  body_text TEXT
+  body_text TEXT,
+  body_hash TEXT,
+  body_bytes INTEGER DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_requests_created_at ON requests(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_requests_api_key ON requests(api_key);
 CREATE INDEX IF NOT EXISTS idx_requests_ip ON requests(ip);
 CREATE INDEX IF NOT EXISTS idx_requests_path ON requests(path);
+CREATE INDEX IF NOT EXISTS idx_requests_body_hash ON requests(body_hash);
+
+CREATE TABLE IF NOT EXISTS request_bodies (
+  body_hash TEXT PRIMARY KEY,
+  body_text TEXT NOT NULL,
+  byte_len INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS allowed_keys (
   api_key TEXT PRIMARY KEY,

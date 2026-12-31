@@ -62,6 +62,12 @@ function materializeGuardResult(result, parsed, mode) {
 }
 
 const MAX_BODY_CHARS = 512 * 1024;
+const TEXT_ENCODER = new TextEncoder();
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 const rateLimiter = createRateLimiter({ maxRequests: 40, windowMs: 10_000 });
 const aiIpLimiter = createRateLimiter({ maxRequests: 25, windowMs: 60 * 60 * 1000 });
 const aiIpDailyLimiter = createRateLimiter({ maxRequests: 50, windowMs: 24 * 60 * 60 * 1000 });
@@ -424,15 +430,15 @@ async function handleAdminRequest(url, request, env) {
     const clauses = [];
     const params = [];
     if (apiKeyFilter) {
-      clauses.push("api_key = ?");
+      clauses.push("r.api_key = ?");
       params.push(apiKeyFilter);
     }
     if (onlyChat) {
-      clauses.push("(path LIKE '%chat/completions%' OR path LIKE '%/responses%' OR path LIKE '%/completions%')");
+      clauses.push("(r.path LIKE '%chat/completions%' OR r.path LIKE '%/responses%' OR r.path LIKE '%/completions%')");
     }
 
     const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-    const sql = `SELECT * FROM requests ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`;
+    const sql = `SELECT r.*, COALESCE(r.body_text, rb.body_text) AS body_text FROM requests r LEFT JOIN request_bodies rb ON r.body_hash = rb.body_hash ${whereSql} ORDER BY r.created_at DESC LIMIT ? OFFSET ?`;
     params.push(limit, offset);
 
     const { results } = await env.DB.prepare(sql).bind(...params).all();
@@ -446,12 +452,25 @@ async function logRequestToD1(env, entry) {
   if (!env.DB) return;
   if (entry.response_status === 401 || entry.response_status === 404) return;
   try {
+    let bodyHash = null;
+    let bodyBytes = 0;
+    if (entry.body_text) {
+      bodyBytes = TEXT_ENCODER.encode(entry.body_text).byteLength;
+      bodyHash = await sha256Hex(entry.body_text);
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO request_bodies (body_hash, body_text, byte_len, created_at) VALUES (?, ?, ?, ?)`
+      )
+        .bind(bodyHash, entry.body_text, bodyBytes, entry.created_at)
+        .run();
+    }
+
     await env.DB.prepare(
       `INSERT INTO requests (
         id, created_at, method, path, ip, country, city, asn, as_org,
         user_agent, api_key, model, is_stream, messages_preview,
-        response_status, response_text, response_preview, headers_json, body_text
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        response_status, response_text, response_preview, headers_json, body_text,
+        body_hash, body_bytes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         entry.id,
@@ -472,7 +491,9 @@ async function logRequestToD1(env, entry) {
         entry.response_text,
         entry.response_preview,
         entry.headers_json,
-        entry.body_text
+        null,
+        bodyHash,
+        bodyBytes
       )
       .run();
   } catch (err) {

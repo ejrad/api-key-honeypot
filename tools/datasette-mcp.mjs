@@ -93,6 +93,21 @@ sql_path, tmp_db, final_db = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(sql_path, "rb") as f:
     subprocess.run(["sqlite3", tmp_db], stdin=f, check=True)
 conn = sqlite3.connect(tmp_db)
+has_request_bodies = conn.execute(
+  "SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_bodies'"
+).fetchone() is not None
+if has_request_bodies:
+    conn.execute("""
+    UPDATE requests
+    SET body_text = (
+      SELECT rb.body_text
+      FROM request_bodies rb
+      WHERE rb.body_hash = requests.body_hash
+    )
+    WHERE body_text IS NULL
+      AND body_hash IS NOT NULL;
+    """)
+    conn.commit()
 conn.execute("""
 CREATE VIRTUAL TABLE IF NOT EXISTS requests_fts USING fts5(
   messages_preview,

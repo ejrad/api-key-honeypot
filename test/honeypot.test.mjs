@@ -1247,3 +1247,106 @@ test("Passive fingerprinting extracts CF TLS/HTTP metadata, header order, SDK, a
   assert.equal(responsesInteresting.length, 1);
   assert.equal(responsesInteresting[0].messages.length, 2);
 });
+
+test("Worker deduplicates identical body_text into request_bodies and hydrates /_internal/logs", async () => {
+  const key = "sk-proj-dedupetest1234567890abcdef";
+  const adminToken = "admin-dedupe-token";
+  const bodyMap = new Map();
+  const requestRows = [];
+
+  const fakeDb = {
+    prepare(sql) {
+      return {
+        async all() {
+          if (sql.includes("FROM requests r")) {
+            return {
+              results: requestRows.map((r) => ({
+                ...r,
+                body_text: r.body_text ?? bodyMap.get(r.body_hash)?.body_text ?? null,
+              })),
+            };
+          }
+          return { results: [] };
+        },
+        bind(...args) {
+          return {
+            async all() {
+              if (sql.includes("FROM requests r")) {
+                return {
+                  results: requestRows.map((r) => ({
+                    ...r,
+                    body_text: r.body_text ?? bodyMap.get(r.body_hash)?.body_text ?? null,
+                  })),
+                };
+              }
+              return { results: [] };
+            },
+            async run() {
+              if (sql.includes("INSERT OR IGNORE INTO request_bodies")) {
+                const [bodyHash, bodyText, byteLen, createdAt] = args;
+                if (!bodyMap.has(bodyHash)) {
+                  bodyMap.set(bodyHash, { body_hash: bodyHash, body_text: bodyText, byte_len: byteLen, created_at: createdAt });
+                }
+              } else if (sql.includes("INSERT INTO requests")) {
+                requestRows.push({
+                  id: args[0],
+                  created_at: args[1],
+                  method: args[2],
+                  path: args[3],
+                  ip: args[4],
+                  response_status: args[14],
+                  body_text: args[18],
+                  body_hash: args[19],
+                  body_bytes: args[20],
+                });
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const env = { DB: fakeDb, ALLOWED_KEYS: key, ADMIN_TOKEN: adminToken, RESPONSE_MODE: "smart" };
+  const payload = JSON.stringify({
+    model: "gpt-4o",
+    messages: [{ role: "user", content: "Deduplicate this identical payload." }],
+  });
+
+  for (const ip of ["198.51.100.10", "198.51.100.11"]) {
+    const res = await worker.fetch(
+      new Request("https://gateway.example.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${key}`,
+          "cf-connecting-ip": ip,
+        },
+        body: payload,
+      }),
+      env
+    );
+    assert.equal(res.status, 200);
+  }
+
+  assert.equal(requestRows.length, 2);
+  assert.equal(bodyMap.size, 1);
+  assert.equal(requestRows[0].body_text, null);
+  assert.equal(requestRows[1].body_text, null);
+  assert.ok(requestRows[0].body_hash);
+  assert.equal(requestRows[0].body_hash, requestRows[1].body_hash);
+  assert.equal(requestRows[0].body_bytes, Buffer.byteLength(payload, "utf8"));
+
+  const logsRes = await worker.fetch(
+    new Request("https://gateway.example.com/_internal/logs?limit=10", {
+      headers: { authorization: `Bearer ${adminToken}` },
+    }),
+    env
+  );
+  assert.equal(logsRes.status, 200);
+  const logsJson = await logsRes.json();
+  assert.equal(logsJson.count, 2);
+  assert.equal(logsJson.logs[0].body_text, payload);
+  assert.equal(logsJson.logs[1].body_text, payload);
+});

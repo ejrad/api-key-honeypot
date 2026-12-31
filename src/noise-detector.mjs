@@ -9,9 +9,9 @@ SELECT
   MAX(as_org) AS as_org,
   COUNT(*) AS total_reqs,
   COUNT(DISTINCT api_key) AS unique_keys,
-  MAX(COALESCE(length(body_text), 0)) AS max_blen,
-  SUM(COALESCE(length(body_text), 0)) AS total_body_bytes,
-  SUM(CASE WHEN COALESCE(length(body_text), 0) <= 600 THEN 1 ELSE 0 END) AS small_reqs,
+  MAX(COALESCE(body_bytes, length(body_text), 0)) AS max_blen,
+  SUM(COALESCE(body_bytes, length(body_text), 0)) AS total_body_bytes,
+  SUM(CASE WHEN COALESCE(body_bytes, length(body_text), 0) <= 600 THEN 1 ELSE 0 END) AS small_reqs,
   SUM(CASE
     WHEN messages_preview LIKE '%<environment_context>%'
       OR messages_preview LIKE '%<system-reminder>%'
@@ -22,7 +22,7 @@ SELECT
       OR messages_preview LIKE '%DELEGATED EXECUTOR%'
       OR messages_preview LIKE '%"tools":%'
       OR (
-        COALESCE(length(body_text), 0) > 1500
+        COALESCE(body_bytes, length(body_text), 0) > 1500
         AND (
           lower(COALESCE(user_agent, '')) LIKE '%opencode%'
           OR lower(COALESCE(user_agent, '')) LIKE '%codex%'
@@ -37,7 +37,7 @@ SELECT
     THEN 1 ELSE 0
   END) AS harness_hits,
   SUM(CASE
-    WHEN COALESCE(length(body_text), 0) >= 5000
+    WHEN COALESCE(body_bytes, length(body_text), 0) >= 5000
       AND messages_preview NOT LIKE '%data:image/%'
       AND (
         messages_preview LIKE '%The quick brown fox%'
