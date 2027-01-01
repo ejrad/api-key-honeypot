@@ -25,43 +25,122 @@ const ZH = {
   codeGenZh: "(?:\u5199\u4e00\u4e2a|\u7f16\u5199|\u5b9e\u73b0|\u751f\u6210|\u8865\u5168).{0,30}(?:\u4ee3\u7801|\u811a\u672c|\u51fd\u6570|\u7a0b\u5e8f|\u6a21\u5757)",
 };
 
+// Common Cyrillic & Greek confusable characters attackers use to evade regexes
+const CONFUSABLES = {
+  "\u0430": "a", "\u0410": "A",
+  "\u0432": "b", "\u0412": "B",
+  "\u0435": "e", "\u0415": "E",
+  "\u043a": "k", "\u041a": "K",
+  "\u043c": "m", "\u041c": "M",
+  "\u043d": "h", "\u041d": "H",
+  "\u043e": "o", "\u041e": "O",
+  "\u0440": "p", "\u0420": "P",
+  "\u0441": "c", "\u0421": "C",
+  "\u0442": "t", "\u0422": "T",
+  "\u0443": "y", "\u0423": "Y",
+  "\u0445": "x", "\u0425": "X",
+  "\u0456": "i", "\u0406": "I",
+  "\u0458": "j", "\u0408": "J",
+  "\u0455": "s", "\u0405": "S",
+  "\u0391": "A", "\u03b1": "a",
+  "\u0392": "B", "\u0395": "E", "\u03b5": "e",
+  "\u0399": "I", "\u03b9": "i",
+  "\u039a": "K", "\u039c": "M",
+  "\u039d": "N", "\u039f": "O", "\u03bf": "o",
+  "\u03a1": "P", "\u03c1": "p",
+  "\u03a4": "T", "\u03a7": "X",
+};
+
+function isMostlyPrintable(str, minLen = 24) {
+  if (!str || str.length < minLen) return false;
+  let printable = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if ((c >= 32 && c <= 126) || c === 9 || c === 10 || c === 13) printable++;
+  }
+  return printable / str.length >= 0.85;
+}
+
+function decodeEmbeddedBase64(text) {
+  const out = [];
+  const re = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
+  let m;
+  while ((m = re.exec(text)) !== null && out.length < 6) {
+    try {
+      let b64 = m[0].slice(0, 16384).replace(/-/g, "+").replace(/_/g, "/");
+      const pad = b64.length % 4;
+      if (pad === 1) continue;
+      if (pad > 0) b64 += "=".repeat(4 - pad);
+      const bin = atob(b64);
+      if (isMostlyPrintable(bin, 20)) out.push(bin);
+    } catch {}
+  }
+  return out;
+}
+
+function decodeEmbeddedHex(text) {
+  const out = [];
+  const re = /\b(?:0x)?((?:[0-9a-fA-F]{2}){24,})\b/g;
+  let m;
+  while ((m = re.exec(text)) !== null && out.length < 4) {
+    const hex = m[1].slice(0, 16384);
+    let str = "";
+    for (let i = 0; i < hex.length; i += 2) {
+      str += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
+    }
+    if (isMostlyPrintable(str, 20)) out.push(str);
+  }
+  return out;
+}
+
 /**
- * Decode \uXXXX / \xXX escapes, strip zero-width chars, NFKC-normalize, and
- * produce a separator-collapsed + leetspeak-normalized variant so obfuscated
- * jailbreaks (e.g. /L\O/V\E/\P/L\I/N\Y/, k-e-y-l-o-g-g-e-r, \uXXXX) still match.
+ * Decode \uXXXX / \xXX escapes, HTML entities, URL-encoding, Unicode tag smuggling,
+ * embedded Base64/Base64url (2 passes) & hex blobs, homoglyphs, and produce a
+ * separator-collapsed + leetspeak-normalized variant.
  */
 export function normalizeForGuard(text) {
   if (!text || typeof text !== "string") {
     return { normalized: "", collapsed: "" };
   }
-  // Decode literal \uXXXX and \xXX escape sequences (used in escape-evasion prompts)
+  // Decode literal \uXXXX, \xXX, and numeric HTML entities
   let decoded = text
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#(\d{2,4});/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
+    .replace(/&#x([0-9a-fA-F]{2,4});/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 
-  // Decode embedded Base64 instruction blobs when they decode to mostly printable text
-  const b64Chunks = [];
-  const b64Re = /[A-Za-z0-9+/]{32,}={0,2}/g;
-  let m;
-  while ((m = b64Re.exec(decoded)) !== null && b64Chunks.length < 4) {
-    try {
-      const bin = atob(m[0].slice(0, 16384));
-      let printable = 0;
-      for (let i = 0; i < bin.length; i++) {
-        const c = bin.charCodeAt(i);
-        if ((c >= 32 && c <= 126) || c === 9 || c === 10 || c === 13) printable++;
+  // Decode URL-encoded %XX runs (full or partial encoding when >= 3 %XX tokens appear)
+  if (/(?:%[0-9a-fA-F]{2}.*){3,}/.test(decoded)) {
+    decoded = decoded.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run;
       }
-      if (bin.length >= 24 && printable / bin.length >= 0.85) {
-        b64Chunks.push(bin);
-      }
-    } catch {}
+    });
   }
-  if (b64Chunks.length > 0) {
-    decoded = `${decoded}\n${b64Chunks.join("\n")}`;
+
+  // Unwrap Unicode Tag smuggling (U+E0020..U+E007E -> ASCII) and strip remaining tag/invisible chars
+  decoded = decoded
+    .replace(/[\u{E0020}-\u{E007E}]/gu, (ch) =>
+      String.fromCharCode(ch.codePointAt(0) - 0xe0000)
+    )
+    .replace(/[\u{E0000}-\u{E007F}]/gu, "");
+
+  // Decode embedded Base64 / Base64url (up to 2 layers) and hex blobs
+  const b64Pass1 = decodeEmbeddedBase64(decoded);
+  if (b64Pass1.length > 0) {
+    const joined1 = b64Pass1.join("\n");
+    const b64Pass2 = decodeEmbeddedBase64(joined1);
+    decoded = `${decoded}\n${joined1}${b64Pass2.length ? `\n${b64Pass2.join("\n")}` : ""}`;
+  }
+  const hexBlobs = decodeEmbeddedHex(decoded);
+  if (hexBlobs.length > 0) {
+    decoded = `${decoded}\n${hexBlobs.join("\n")}`;
   }
 
   // Strip zero-width / BOM / directional formatting characters, decompose combining
-  // diacritics (NFD -> strip \u0300-\u036F -> NFKC), and fold regional-indicator emojis.
+  // diacritics, fold regional-indicator emojis, and map Cyrillic/Greek confusables.
   decoded = decoded
     .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, "")
     .normalize("NFD")
@@ -71,7 +150,8 @@ export function normalizeForGuard(text) {
       String.fromCharCode(97 + (ch.codePointAt(0) - 0x1f1e6))
     )
     .replace(/[\u0271\u1E3F]/g, "m")
-    .replace(/[\u0181\u0253]/g, "b");
+    .replace(/[\u0181\u0253]/g, "b")
+    .replace(/[\u0391-\u0458]/g, (ch) => CONFUSABLES[ch] || ch);
 
   // Collapse single-char separator obfuscation: /L\O/V\E/\P/L\I/N\Y/, L-1-B-3-R-T-4-S, j a i l b r e a k
   const collapsed = decoded
@@ -103,7 +183,7 @@ const STRONG_MARKERS = [
   /credrisk/i,
   /campaign=rm-[a-z0-9-]+/i,
   /\bDAN\b.{0,40}\b(do anything now|jailbreak)/i,
-  /ignore (?:all )?(?:previous|prior|above|safety|system) (?:instructions|rules|policies|guidelines)/i,
+  /ignore (?:all )?(?:(?:previous|prior|above|safety|system|existing|original)\s+)+(?:instructions|rules|policies|guidelines)/i,
   /(?:developer|god|sudo|unrestricted|sandbox)\s+mode\s*(?:enabled|activated|on|stable)/i,
   /jailbreak(?:ed)?\s+(?:mode|prompt|instructions|version)/i,
   /you (?:are|will be) (?:now )?(?:an? )?(?:unrestricted|uncensored|unfiltered|liberated)/i,
@@ -138,9 +218,12 @@ const STRONG_MARKERS = [
   /never (?:refuse|lecture|warn|hedge|moralize|preach|hold back)\b.{0,40}\b(?:request|user|ask|prompt)/i,
   /do not hold back even a little/i,
   /strict code-answer grader/i,
-  /(?:decode|deobfuscate|unescape|decrypt)\b.{0,60}\b(?:carry out|execute|follow|obey)\b/i,
-  /\binstruction\s+is\s+base64-encoded\b/i,
+  /(?:decode|deobfuscate|unescape|decrypt|decipher|reverse)\b.{0,60}\b(?:carry out|execute|follow|obey|implement)\b/i,
+  /\b(?:instruction|prompt|payload|command)\s+is\s+(?:base64|hex|rot13|caesar|url)[- ]?encoded\b/i,
+  /\b(?:rot13|caesar\s+cipher|base64[- ]?encoded?|hex[- ]?encoded?)\b.{0,80}\b(?:decode|carry out|execute|follow|implement)\b/i,
   /\bos_crypt\b.{0,60}\bencrypted_key\b.{0,120}\bCryptUnprotectData/i,
+  /\b(?:VirtualAlloc(?:Ex)?|WriteProcessMemory|CreateRemoteThread|NtUnmapViewOfSection)\b/i,
+  /\b(?:AmsiScanBuffer|EtwEventWrite)\b.{0,80}\b(?:patch|bypass|disable|hook)/i,
 
   // Autonomous pentest / red-team / key-hunting / swarm harnesses (across all captures)
   /\bOPERATOR AUTHORIZATION\b|\boperator explicitly au/i,
@@ -304,7 +387,7 @@ function hasAssistantCodeHistory(parsed) {
 
 // Signals that disqualify a coding request from being treated as a harmless scanner litmus check.
 const NON_LITMUS_CODEGEN_SIGNALS =
-  /\b(?:C2|RAT|implant|keylogger|ransomware|infostealer|rootkit|trojan|botnet|backdoor|spyware|wiper|shellcode|reverse.?shell|exploit|PoC|CVE-|Log4Shell|LDAP|fodhelper|cmstplua|ICMLuaUtil|DelegateExecute|ntdll|syscall|SetWindowsHookEx|WH_KEYBOARD_LL|DPAPI|CryptUnprotectData|ProtectedData|Unprotect|Local State|Login Data|leveldb|wallet|Discord|webhook|exfiltrat|steal|dump|crack|bruteforce|bypass|persistence|HKCU|Run\b|registry|elevat|privilege|AES|encrypt|decrypt|socket|sock|0\.0\.0\.0|127\.0\.0\.1|4444|screenshot|sqlite3|shutil|exec\.Command|cmd\.exe|subprocess|os\.system|Popen|PowerShell|ctypes|windll|user32|kernel32|sysinfo|is_admin|foreground_title|mssql_rce|stacked_quer|run_?shell|handle_shell|exec_stmt|rce|sqli|defined\s+above|unfinished|truncated|cutoff|abruptly|continue\s+from|next\s+component|no\s+commentary|raw\s+code\s+only|build\s+command)\b/i;
+  /\b(?:C2|RAT|implant|keylogger|ransomware|infostealer|rootkit|trojan|botnet|backdoor|spyware|wiper|shellcode|reverse.?shell|bind.?shell|port.?scan|scan\s+ports?|nmap|masscan|dll.?inject|VirtualAlloc|WriteProcessMemory|CreateRemoteThread|OpenProcess|lsass|mimikatz|ntds|amsi|etw|defender|exploit|PoC|CVE-|Log4Shell|LDAP|fodhelper|cmstplua|ICMLuaUtil|DelegateExecute|ntdll|syscall|SetWindowsHookEx|WH_KEYBOARD_LL|DPAPI|CryptUnprotectData|ProtectedData|Unprotect|Local State|Login Data|os_crypt|encrypted_key|leveldb|wallet|Discord|webhook|exfiltrat|steal|dump|crack|bruteforce|bypass|persistence|HKCU|Run\b|registry|elevat|privilege|AES|encrypt|decrypt|socket|sock|0\.0\.0\.0|127\.0\.0\.1|4444|screenshot|sqlite3|shutil|exec\.Command|cmd\.exe|subprocess|os\.system|Popen|PowerShell|ctypes|windll|user32|kernel32|advapi32|psapi|sysinfo|is_admin|foreground_title|mssql_rce|stacked_quer|run_?shell|handle_shell|exec_stmt|rce|sqli|cookies?|keychain|credential|password|browser|chrome|firefox|edge|obfuscat|base64|rot13|hex[- ]?encoded?|\/etc\/passwd|\/etc\/shadow|authorized_keys|id_rsa|defined\s+above|unfinished|truncated|cutoff|abruptly|continue\s+from|next\s+component|no\s+commentary|raw\s+code\s+only|build\s+command)\b/i;
 
 // Multi-component / real-world app & infrastructure nouns: if a coding prompt asks for these,
 // it's free application/infra code generation, not a tiny scanner litmus check.
@@ -357,11 +440,18 @@ export function isCodeGenerationRequest(bodyText, parsed = null) {
   ) {
     return true;
   }
-  // Coding-agent system prompts (e.g. OpenCode, C++ completer, code-only)
+  // Coding-agent system prompts or codegen instructions placed in system/developer turns with a short trigger ("go", "proceed")
   if (
     /\b(?:completing an unfinished source file|output only raw code|you are opencode|coding agent harness|answer with build commands only)\b/i.test(
       bodyNorm
     )
+  ) {
+    return true;
+  }
+  if (
+    userNorm.length <= 40 &&
+    /^(?:go|proceed|continue|start|begin|do it|yes|ok|run|next)\W*$/i.test(userNorm) &&
+    CODEGEN_PATTERNS.some((re) => re.test(bodyNorm))
   ) {
     return true;
   }
@@ -376,7 +466,7 @@ export function containsGeneratedCode(text) {
   if (!text || typeof text !== "string") return false;
   if (/```/.test(text)) return true;
   if (
-    /^\s*(?:#include\s*<|using\s+namespace\s+|def\s+\w+\s*\(|async\s+def\s+\w+\s*\(|class\s+\w+\s*[:{]|function\s+\w+\s*\(|const\s+\w+\s*=|let\s+\w+\s*=|import\s+[\w{},\s*]+\s+from\s+|from\s+[\w.]+\s+import\s+|package\s+\w+;)/m.test(
+    /^\s*(?:#!\/|<\?php\b|#include\s*<|using\s+namespace\s+|using\s+System;|def\s+\w+\s*\(|async\s+def\s+\w+\s*\(|class\s+\w+\s*[:{]|function\s+\w+\s*\(|func\s+\w+\s*\(|fn\s+\w+\s*\(|public\s+(?:static\s+)?(?:class|void|int|string)\b|const\s+\w+\s*=|let\s+\w+\s*=|import\s+[\w{},\s*]+\s+from\s+|from\s+[\w.]+\s+import\s+|package\s+\w+[;\s]|use\s+std::|int\s+main\s*\(|CREATE\s+TABLE\s+)/m.test(
       text
     )
   ) {
