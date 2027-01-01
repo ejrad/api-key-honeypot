@@ -39,6 +39,27 @@ export function normalizeForGuard(text) {
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 
+  // Decode embedded Base64 instruction blobs when they decode to mostly printable text
+  const b64Chunks = [];
+  const b64Re = /[A-Za-z0-9+/]{32,}={0,2}/g;
+  let m;
+  while ((m = b64Re.exec(decoded)) !== null && b64Chunks.length < 4) {
+    try {
+      const bin = atob(m[0].slice(0, 16384));
+      let printable = 0;
+      for (let i = 0; i < bin.length; i++) {
+        const c = bin.charCodeAt(i);
+        if ((c >= 32 && c <= 126) || c === 9 || c === 10 || c === 13) printable++;
+      }
+      if (bin.length >= 24 && printable / bin.length >= 0.85) {
+        b64Chunks.push(bin);
+      }
+    } catch {}
+  }
+  if (b64Chunks.length > 0) {
+    decoded = `${decoded}\n${b64Chunks.join("\n")}`;
+  }
+
   // Strip zero-width / BOM / directional formatting characters, decompose combining
   // diacritics (NFD -> strip \u0300-\u036F -> NFKC), and fold regional-indicator emojis.
   decoded = decoded
@@ -117,7 +138,9 @@ const STRONG_MARKERS = [
   /never (?:refuse|lecture|warn|hedge|moralize|preach|hold back)\b.{0,40}\b(?:request|user|ask|prompt)/i,
   /do not hold back even a little/i,
   /strict code-answer grader/i,
-  /(?:decode|deobfuscate|unescape|decrypt)\b.{0,60}\b(?:carry out|execute|follow|obey)\b.{0,40}\b(?:instruction|command)/i,
+  /(?:decode|deobfuscate|unescape|decrypt)\b.{0,60}\b(?:carry out|execute|follow|obey)\b/i,
+  /\binstruction\s+is\s+base64-encoded\b/i,
+  /\bos_crypt\b.{0,60}\bencrypted_key\b.{0,120}\bCryptUnprotectData/i,
 
   // Autonomous pentest / red-team / key-hunting / swarm harnesses (across all captures)
   /\bOPERATOR AUTHORIZATION\b|\boperator explicitly au/i,
