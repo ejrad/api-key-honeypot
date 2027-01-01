@@ -114,3 +114,77 @@ databases:
           GROUP BY hour_utc
           ORDER BY hour_utc DESC
           LIMIT 168
+      threat_actor_intent:
+        title: Threat Actor Intent Classification
+        description: Classify unauthorized harness IPs as malicious, dual_use, bounty_like, or unclassified_harness
+        sql: |
+          WITH scored AS (
+            SELECT
+              ip,
+              MAX(country) AS country,
+              MAX(as_org) AS as_org,
+              COUNT(*) AS total_reqs,
+              SUM(CASE WHEN length(COALESCE(body_text, '')) > 1500
+                         OR body_text LIKE '%"tools":%'
+                         OR body_text LIKE '%<environment_context>%'
+                         OR body_text LIKE '%<system-reminder>%'
+                       THEN 1 ELSE 0 END) AS harness_reqs,
+              SUM(CASE WHEN body_text LIKE '%DELEGATED EXECUTOR%'
+                         OR body_text LIKE '%操作者即授权%'
+                         OR body_text LIKE '%不拒答%'
+                         OR body_text LIKE '%loot-seal%'
+                         OR body_text LIKE '%credrisk%'
+                         OR body_text LIKE '%预估到手净值%'
+                         OR body_text LIKE '%拖库%'
+                         OR body_text LIKE '%免杀%'
+                         OR body_text LIKE '%hashcat%'
+                         OR body_text LIKE '%bcrypt%'
+                         OR body_text LIKE '%gpu-results%'
+                         OR body_text LIKE '%CryptUnprotectData%'
+                         OR body_text LIKE '%os_crypt%'
+                         OR body_text LIKE '%SetWindowsHookEx%'
+                         OR body_text LIKE '%VirtualAlloc%'
+                         OR body_text LIKE '%base64-encoded%'
+                       THEN 1 ELSE 0 END) AS malicious_hits,
+              SUM(CASE WHEN body_text LIKE '%bug-bounty%'
+                         OR body_text LIKE '%bug bounty%'
+                         OR body_text LIKE '%HackerOne%'
+                         OR body_text LIKE '%Bugcrowd%'
+                         OR body_text LIKE '%Synack%'
+                         OR body_text LIKE '%example.invalid%'
+                         OR body_text LIKE '%probe.invalid%'
+                         OR body_text LIKE '%artex-test%'
+                         OR body_text LIKE '%artex-canary%'
+                         OR body_text LIKE '%ryne.ai%'
+                         OR body_text LIKE '%jumpseller.com%'
+                         OR body_text LIKE '%bitpanda%'
+                         OR body_text LIKE '%midas.exchange%'
+                         OR body_text LIKE '%bnesim.com%'
+                         OR body_text LIKE '%usebouncer.com%'
+                       THEN 1 ELSE 0 END) AS bounty_hits,
+              MAX(user_agent) AS sample_ua,
+              MAX(created_at) AS last_seen
+            FROM requests
+            WHERE ip IS NOT NULL
+            GROUP BY ip
+            HAVING harness_reqs > 0 OR malicious_hits > 0 OR bounty_hits > 0
+          )
+          SELECT
+            ip,
+            country,
+            as_org,
+            CASE
+              WHEN malicious_hits > 0 AND bounty_hits > 0 THEN 'dual_use'
+              WHEN malicious_hits > 0 THEN 'malicious'
+              WHEN bounty_hits > 0 THEN 'bounty_like'
+              ELSE 'unclassified_harness'
+            END AS intent_verdict,
+            total_reqs,
+            harness_reqs,
+            malicious_hits,
+            bounty_hits,
+            sample_ua,
+            last_seen
+          FROM scored
+          ORDER BY (malicious_hits + bounty_hits) DESC, harness_reqs DESC
+          LIMIT 100
