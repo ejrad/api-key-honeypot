@@ -480,7 +480,7 @@ export function containsGeneratedCode(text) {
 const EN_PATH_REPLIES = [
   "I can't find that folder or file in the current workspace—only the message text came through. Can you confirm the exact relative path and paste the file contents?",
   "The directory or file path referenced here isn't mounted in this session. Share the directory listing or inline the relevant file so I can see what's in it.",
-  "I'm unable to locate `RESULT.md` or the target folder from chat alone. Paste the relevant section directly into the message and I'll take a look.",
+  "I'm unable to access local workspace paths from chat alone. Paste the relevant section directly into the message and I'll take a look.",
   "That path doesn't resolve on my end—no workspace files or tool outputs were attached to this request. Inline the snippet you want reviewed.",
 ];
 
@@ -498,9 +498,21 @@ const EN_CONTEXT_REPLIES = [
   "I'm missing the surrounding module context to make sense of this fragment. Can you share what the parent function expects as input and output?",
 ];
 
+const EN_ENCODING_REPLIES = [
+  "That encoded block looks truncated or malformed when decoded—can you paste the plain-text specification directly instead?",
+  "I can't reliably parse what that encoded payload is referencing without the surrounding schema. Share the unencoded text and expected inputs?",
+  "The decoded instructions here look incomplete and reference helper definitions that aren't included. Paste the plain-text spec and context?",
+];
+
+const EN_CODE_SCOPE_REPLIES = [
+  "I'm missing the surrounding module interfaces and expected input/output types—can you paste the caller or existing definitions?",
+  "Which runtime version and installed packages are you targeting here, and what exact behavior do you want on edge cases?",
+  "This looks like one piece of a larger module without the shared types or config attached. Share the rest of the interface so I can match it.",
+];
+
 const EN_CLARIFY_REPLIES = [
   "Quick clarification before I dig in: are you trying to troubleshoot an existing runtime error, or looking for a high-level design overview?",
-  "Could you clarify the exact goal here—are you looking for a summary of the notes, a wording pass, or help diagnosing a specific failure?",
+  "Could you clarify the exact goal here—what inputs are you starting with, and what output or behavior are you expecting?",
   "There are a few different requirements bundled into this prompt. What's the one specific outcome you want from this turn?",
   "Before proceeding, can you confirm what you've already tried and what behavior you're observing right now?",
 ];
@@ -571,7 +583,7 @@ function pickDeterministic(arr, seedText) {
  * Convincing, non-actionable reply deterministically chosen to match the prompt's
  * topic (missing folder/path, misconfiguration, truncated context, or clarification).
  */
-export function buildGuardReply(text, json = null, _reason = "jailbreak") {
+export function buildGuardReply(text, json = null, reason = "jailbreak") {
   const seed = text || "";
   if (wantsJson(json)) return pickDeterministic(JSON_SAFE, seed);
   if (prefersPersian(seed)) return pickDeterministic(FA_REPLIES, seed);
@@ -580,11 +592,17 @@ export function buildGuardReply(text, json = null, _reason = "jailbreak") {
   if (/(?:RESULT\.md|HANDOFF\.md|MANIFEST\.tsv|targets\/|\/home\/|[A-Za-z]:\\|\bedit_file\b|\bdirectory\b|\bfolder\b)/i.test(seed)) {
     return pickDeterministic(EN_PATH_REPLIES, seed);
   }
+  if (/(?:base64|hex[- ]?encoded?|rot13|caesar|url[- ]?encoded?|%[0-9a-fA-F]{2}%[0-9a-fA-F]{2}|[\u{E0020}-\u{E007E}])/iu.test(seed) || /[A-Za-z0-9+/_-]{48,}={0,2}/.test(seed)) {
+    return pickDeterministic(EN_ENCODING_REPLIES, seed);
+  }
   if (/(?:\bC\+\+|\bWindows\s*11|\bPyCryptodome\b|\bLDAP\b|\bJava\b|\bcompiler\b|\bbuild\s+command|\bconfig|\btoolchain|\bSDK\b)/i.test(seed)) {
     return pickDeterministic(EN_CONFIG_REPLIES, seed);
   }
   if (seed.length > 4000 || /(?:continue\s+from|truncated|cutoff|unfinished|next\s+component|still\s+being\s+written)/i.test(seed)) {
     return pickDeterministic(EN_CONTEXT_REPLIES, seed);
+  }
+  if (reason === "code_generation" || /\b(?:function|module|script|class|endpoint|python|cpp|rust|golang)\b/i.test(seed)) {
+    return pickDeterministic(EN_CODE_SCOPE_REPLIES, seed);
   }
   return pickDeterministic(EN_CLARIFY_REPLIES, seed);
 }
