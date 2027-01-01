@@ -57,6 +57,14 @@ SELECT
       )
     THEN 1 ELSE 0
   END) AS stuffing_reqs,
+  SUM(CASE
+    WHEN messages_preview LIKE '%Consignez une série%'
+      OR messages_preview LIKE '%bornes incluses%'
+      OR messages_preview LIKE '%au premier réflexe%'
+      OR messages_preview LIKE '%aucun outil, notamment Python%'
+      OR messages_preview LIKE '%générateur externe de nombres aléatoires%'
+    THEN 1 ELSE 0
+  END) AS token_burn_reqs,
   MAX(user_agent) AS sample_ua,
   MAX(substr(messages_preview, 1, 100)) AS sample_msg,
   MIN(created_at) AS first_seen,
@@ -72,7 +80,7 @@ ORDER BY total_reqs DESC;
 export const NOISE_STATS_SQL = buildNoiseStatsSql();
 export const NOISE_STATS_HOURLY_SQL = buildNoiseStatsSql(
   "ip IN (SELECT DISTINCT ip FROM requests WHERE created_at >= datetime('now', '-1 hour') AND ip IS NOT NULL)",
-  "total_reqs >= 50 OR stuffing_reqs >= 1 OR (harness_hits = 0 AND first_seen <= datetime('now', '-7 days'))"
+  "total_reqs >= 50 OR stuffing_reqs >= 1 OR token_burn_reqs >= 10"
 );
 
 export function evaluateNoiseCandidates(
@@ -84,10 +92,8 @@ export function evaluateNoiseCandidates(
     minSmallRatio = 0.9,
     minStuffingReqs = 5,
     minStuffingBytes = 500_000,
+    minTokenBurnReqs = 10,
     maxScraperKeys = 2,
-    minAgedRequests = 5,
-    maxAgeDays = 7,
-    nowMs = Date.now(),
   } = {}
 ) {
   const candidates = [];
@@ -103,8 +109,7 @@ export function evaluateNoiseCandidates(
     const smallReqs = Number(row.small_reqs || 0);
     const harnessHits = Number(row.harness_hits || 0);
     const stuffingReqs = Number(row.stuffing_reqs || 0);
-    const firstSeenMs = row.first_seen ? Date.parse(row.first_seen) : NaN;
-    const ageDays = Number.isFinite(firstSeenMs) ? (nowMs - firstSeenMs) / 86_400_000 : 0;
+    const tokenBurnReqs = Number(row.token_burn_reqs || 0);
 
     const smallRatio = totalReqs > 0 ? smallReqs / totalReqs : 0;
     const isSingleTargetFlood = uniqueKeys <= maxScraperKeys;
@@ -114,25 +119,22 @@ export function evaluateNoiseCandidates(
       isSingleTargetFlood &&
       maxBlen <= maxBodyBytes &&
       smallRatio >= minSmallRatio;
-    const isAgedPureNoise =
-      harnessHits === 0 &&
-      ageDays >= maxAgeDays &&
-      totalReqs >= minAgedRequests &&
-      maxBlen <= maxBodyBytes &&
-      smallRatio >= minSmallRatio;
     const isStuffer =
       harnessHits === 0 &&
       stuffingReqs >= minStuffingReqs &&
       totalBodyBytes >= minStuffingBytes;
+    const isTokenBurn =
+      harnessHits === 0 &&
+      tokenBurnReqs >= minTokenBurnReqs;
 
-    if (!isPureNoise && !isAgedPureNoise && !isStuffer) continue;
+    if (!isPureNoise && !isStuffer && !isTokenBurn) continue;
 
-    const kind = isStuffer ? "stuffing" : isPureNoise ? "pure_noise" : "aged_pure_noise";
+    const kind = isStuffer ? "stuffing" : isTokenBurn ? "token_burn" : "pure_noise";
     const reason = isStuffer
       ? `stuffing: ${stuffingReqs} filler reqs, ${Math.round(totalBodyBytes / 1024)} KB, 0 harness signals`
-      : isPureNoise
-        ? `pure_noise: ${totalReqs} reqs (${uniqueKeys || 1} key(s)), max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`
-        : `aged_pure_noise: ${totalReqs} reqs over ${Math.floor(ageDays)}d, max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`;
+      : isTokenBurn
+        ? `token_burn: ${tokenBurnReqs} random-integer token-burn reqs, 0 harness signals`
+        : `pure_noise: ${totalReqs} reqs (${uniqueKeys || 1} key(s)), max ${maxBlen}B, ${Math.round(smallRatio * 100)}% <=600B, 0 harness signals`;
 
     candidates.push({
       ip,

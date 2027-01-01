@@ -1006,21 +1006,58 @@ test("Worker enforces D1 blocked_ips and auto-block-noise spares litmus & harnes
       { ip: "198.51.100.9", total_reqs: 94, unique_keys: 24, max_blen: 100074, total_body_bytes: 102000, small_reqs: 93, harness_hits: 0, stuffing_reqs: 1, sample_ua: "curl/8.18.0", sample_msg: "AAAA" },
       // Repeated storage stuffer (>=5 filler reqs, >=500KB, 0 harness) -> SHOULD block
       { ip: "198.51.100.5", total_reqs: 14, unique_keys: 2, max_blen: 300090, total_body_bytes: 2509000, small_reqs: 0, harness_hits: 0, stuffing_reqs: 14, sample_ua: "python-requests/2.34.2", sample_msg: "word word word" },
-      // Aged pure noise (>=7 days since first_seen, 0 harness, only tiny noise) -> SHOULD block
+      // Aged low-volume IP (>=7 days since first_seen, 0 harness) -> MUST NOT block
       { ip: "198.51.100.10", total_reqs: 12, unique_keys: 1, max_blen: 110, total_body_bytes: 1200, small_reqs: 12, harness_hits: 0, stuffing_reqs: 0, first_seen: "2026-12-18T00:00:00Z", sample_ua: "curl/8.5.0", sample_msg: "say ok" },
       // Aged IP that has harness hits -> MUST NOT block
       { ip: "198.51.100.11", total_reqs: 30, unique_keys: 1, max_blen: 20000, total_body_bytes: 40000, small_reqs: 25, harness_hits: 2, stuffing_reqs: 0, first_seen: "2026-12-18T00:00:00Z" },
+      // Multilingual random-integer token-burn spam across >2 keys -> SHOULD block
+      { ip: "198.51.100.12", total_reqs: 48, unique_keys: 7, max_blen: 1265, total_body_bytes: 55000, small_reqs: 0, harness_hits: 0, stuffing_reqs: 0, token_burn_reqs: 15 },
     ],
-    new Set(["198.51.100.3"]),
-    { nowMs: Date.parse("2026-12-26T00:00:00Z") }
+    new Set(["198.51.100.3"])
   );
 
   assert.deepEqual(
     candidates.map((c) => c.ip),
-    ["198.51.100.4", "198.51.100.5", "198.51.100.10"]
+    ["198.51.100.4", "198.51.100.12", "198.51.100.5"]
   );
-  assert.equal(candidates[1].kind, "stuffing");
-  assert.equal(candidates[2].kind, "aged_pure_noise");
+  assert.equal(candidates[1].kind, "token_burn");
+  assert.equal(candidates[2].kind, "stuffing");
+});
+
+test("Scraper log deduplicator caps repeat lightweight probes per (ip, path, key) without blocking harnesses", async () => {
+  const { shouldSkipScraperLog } = await import("../src/worker.js");
+  const now = Date.parse("2027-01-01T22:00:00Z");
+  const baseScraper = {
+    ip: "203.0.113.50",
+    method: "GET",
+    path: "/v1/models",
+    api_key: "sk-proj-test-scraper-1",
+    body_text: null,
+    messages_preview: null,
+  };
+  assert.equal(shouldSkipScraperLog(baseScraper, now), false);
+  assert.equal(shouldSkipScraperLog(baseScraper, now + 1000), false);
+  assert.equal(shouldSkipScraperLog(baseScraper, now + 2000), true);
+  // Different canary key from same IP is still logged
+  assert.equal(
+    shouldSkipScraperLog({ ...baseScraper, api_key: "sk-proj-test-scraper-2" }, now + 3000),
+    false
+  );
+  // Large harness payload from same IP is never skipped
+  assert.equal(
+    shouldSkipScraperLog(
+      {
+        ip: "203.0.113.50",
+        method: "POST",
+        path: "/v1/chat/completions",
+        api_key: "sk-proj-test-scraper-1",
+        body_text: "x".repeat(2000),
+        messages_preview: "[user] <environment_context>...",
+      },
+      now + 4000
+    ),
+    false
+  );
 });
 
 test("Harness requests with large context, tools, and Persian prompts pass without English fallback", async () => {

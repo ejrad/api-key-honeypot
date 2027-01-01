@@ -75,6 +75,53 @@ const PROMPT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_PROMPT_CACHE = 500;
 const aiPromptCache = new Map();
 
+const SCRAPER_LOG_TTL_MS = 6 * 60 * 60 * 1000;
+const MAX_SCRAPER_LOG_CACHE = 10_000;
+const MAX_SCRAPER_LOGS_PER_WINDOW = 2;
+const scraperLogCache = new Map();
+
+function isLightweightScraperEntry(entry) {
+  if (!entry) return false;
+  if (entry.method === "GET") return true;
+  const bodyLen = entry.body_text ? TEXT_ENCODER.encode(entry.body_text).byteLength : 0;
+  if (bodyLen > 600) return false;
+  const preview = entry.messages_preview || "";
+  if (
+    preview.includes('"tools":') ||
+    preview.includes("<environment_context>") ||
+    preview.includes("<system-reminder>") ||
+    preview.includes("<project_instructions>") ||
+    preview.includes("<antigem-expansion") ||
+    preview.includes("<ide-context>")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Cap repetitive lightweight scraper/checker D1 writes per (ip, method, path, api_key)
+ * while still allowing 200 OK responses and logging initial discovery hits.
+ */
+export function shouldSkipScraperLog(entry, nowMs = Date.now()) {
+  if (!isLightweightScraperEntry(entry)) return false;
+  const key = `${entry.ip || "unknown"}|${entry.method || ""}|${entry.path || ""}|${entry.api_key || ""}`;
+  const existing = scraperLogCache.get(key);
+  if (existing && nowMs - existing.firstSeen < SCRAPER_LOG_TTL_MS) {
+    existing.count += 1;
+    // Refresh insertion order for simple LRU eviction
+    scraperLogCache.delete(key);
+    scraperLogCache.set(key, existing);
+    return existing.count > MAX_SCRAPER_LOGS_PER_WINDOW;
+  }
+  if (scraperLogCache.size >= MAX_SCRAPER_LOG_CACHE) {
+    const oldestKey = scraperLogCache.keys().next().value;
+    if (oldestKey !== undefined) scraperLogCache.delete(oldestKey);
+  }
+  scraperLogCache.set(key, { firstSeen: nowMs, count: 1 });
+  return false;
+}
+
 function formatAiResult(result, parsed, mode, text) {
   if (result.isResponsesApi) {
     if (parsed.isStream) {
@@ -451,6 +498,7 @@ async function handleAdminRequest(url, request, env) {
 async function logRequestToD1(env, entry) {
   if (!env.DB) return;
   if (entry.response_status === 401 || entry.response_status === 404) return;
+  if (shouldSkipScraperLog(entry)) return;
   try {
     let bodyHash = null;
     let bodyBytes = 0;
