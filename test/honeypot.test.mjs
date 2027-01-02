@@ -207,6 +207,29 @@ test("publish-hf-bait dry-run builds Hugging Face Space files without network or
   assert.ok(res.files["index.html"].includes("support-triage"));
 });
 
+test("parseLoopArgs parses --interval durations (minutes, seconds, hours)", async () => {
+  const { parseLoopArgs } = await import("../tools/generate-bait.mjs");
+  assert.equal(parseLoopArgs([]).intervalMs, 30 * 60 * 1000);
+  assert.equal(parseLoopArgs(["--interval", "15"]).intervalMs, 15 * 60 * 1000);
+  assert.equal(parseLoopArgs(["-i", "45s"]).intervalMs, 45 * 1000);
+  assert.equal(parseLoopArgs(["--interval=2h", "--once", "--dry-run"]).intervalMs, 2 * 3_600_000);
+});
+
+test("bait-tui parses SGR mouse clicks and dispatches button hitboxes", async () => {
+  const { createTuiState, renderTui, parseSgrMouse, findHitbox, applyAction } = await import("../tools/bait-tui.mjs");
+  const mouse = parseSgrMouse("\x1b[<0;12;5M");
+  assert.deepEqual(mouse, { button: 0, x: 12, y: 5, pressed: true });
+
+  const state = createTuiState();
+  renderTui(state, 100, 30, 1000);
+  const dryBtn = state.hitboxes.find((b) => b.id === "toggle_dry");
+  assert.ok(dryBtn);
+  const hit = findHitbox(state.hitboxes, dryBtn.x1 + 1, dryBtn.y);
+  assert.equal(hit?.id, "toggle_dry");
+  applyAction(state, hit.id, hit.payload, () => {});
+  assert.equal(state.dryRun, true);
+});
+
 test("Smart challenge solver passes real scanner liveness & negative checks", async () => {
   const srv = await startTestServer("test-secret-token", { rateLimitMax: 100 });
   try {

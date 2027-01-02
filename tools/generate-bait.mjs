@@ -539,6 +539,49 @@ export async function publishBaitGistOnce({
   return { apiKey, billing, preset, model: chosenModel, files, htmlUrl: data.html_url };
 }
 
+export function parseIntervalMs(raw) {
+  if (!raw) return 30 * 60 * 1000;
+  const s = String(raw).trim().toLowerCase();
+  const match = s.match(/^(\d+(?:\.\d+)?)\s*(ms|s|m|h)?$/);
+  if (!match) {
+    throw new Error(`Invalid --interval "${raw}". Use e.g. 15, 15m, 90s, or 1h.`);
+  }
+  const num = Number(match[1]);
+  const unit = match[2] || "m";
+  const mult = unit === "ms" ? 1 : unit === "s" ? 1000 : unit === "h" ? 3_600_000 : 60_000;
+  const ms = Math.round(num * mult);
+  if (!Number.isFinite(ms) || ms < 1000) {
+    throw new Error(`Interval must be at least 1s (got "${raw}").`);
+  }
+  return ms;
+}
+
+export function parseLoopArgs(argv) {
+  const opts = {
+    intervalMs: 30 * 60 * 1000,
+    intervalLabel: "30m",
+    once: false,
+    dryRun: false,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--once") opts.once = true;
+    else if (arg === "--dry-run") opts.dryRun = true;
+    else if (arg === "--help" || arg === "-h") opts.help = true;
+    else if ((arg === "--interval" || arg === "-i") && argv[i + 1]) {
+      const raw = argv[++i];
+      opts.intervalMs = parseIntervalMs(raw);
+      opts.intervalLabel = /^\d+(?:\.\d+)?$/.test(raw.trim()) ? `${raw.trim()}m` : raw.trim();
+    } else if (arg.startsWith("--interval=")) {
+      const raw = arg.slice("--interval=".length);
+      opts.intervalMs = parseIntervalMs(raw);
+      opts.intervalLabel = /^\d+(?:\.\d+)?$/.test(raw.trim()) ? `${raw.trim()}m` : raw.trim();
+    }
+  }
+  return opts;
+}
+
 function parseArgs(argv) {
   const args = {
     url: "",

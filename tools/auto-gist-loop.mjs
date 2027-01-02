@@ -1,20 +1,34 @@
-import { publishBaitGistOnce } from "./generate-bait.mjs";
+import { publishBaitGistOnce, parseLoopArgs } from "./generate-bait.mjs";
 
-const INTERVAL_MS = 30 * 60 * 1000;
-const once = process.argv.includes("--once");
+const opts = parseLoopArgs(process.argv.slice(2));
+
+if (opts.help) {
+  console.log(
+    [
+      "Usage: node tools/auto-gist-loop.mjs [options]",
+      "",
+      "Options:",
+      "  -i, --interval <dur>  Upload interval (default: 30m; accepts 15, 15m, 90s, 1h)",
+      "  --once                Publish once and exit",
+      "  --dry-run             Preview without writing keys.json, syncing, or calling GitHub",
+      "  -h, --help            Show this help message",
+    ].join("\n")
+  );
+  process.exit(0);
+}
 
 async function tick() {
   try {
-    await publishBaitGistOnce({ userAgent: "auto-gist-loop" });
+    await publishBaitGistOnce({ userAgent: "auto-gist-loop", dryRun: opts.dryRun });
   } catch (err) {
     console.error(`[${new Date().toISOString()}] Error: ${err?.message || err}`);
-    if (once) process.exitCode = 1;
+    if (opts.once) process.exitCode = 1;
   }
 }
 
 await tick();
 
-if (!once) {
-  console.log(`Auto-gist loop active. Next upload in 30 minutes (Ctrl+C to stop).`);
-  setInterval(tick, INTERVAL_MS);
+if (!opts.once) {
+  console.log(`Auto-gist loop active. Next upload in ${opts.intervalLabel} (Ctrl+C to stop).`);
+  setInterval(tick, opts.intervalMs);
 }
