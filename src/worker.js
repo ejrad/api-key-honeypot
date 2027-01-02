@@ -16,6 +16,7 @@ import {
   buildGuardReply,
   containsGeneratedCode,
   isBenignLitmusCodeCheck,
+  isCodeGenerationRequest,
   isJailbreakPrompt,
 } from "./prompt-guard.mjs";
 import { createRateLimiter } from "./rate-limit.mjs";
@@ -71,6 +72,7 @@ async function sha256Hex(text) {
 const rateLimiter = createRateLimiter({ maxRequests: 40, windowMs: 10_000 });
 const aiIpLimiter = createRateLimiter({ maxRequests: 25, windowMs: 60 * 60 * 1000 });
 const aiIpDailyLimiter = createRateLimiter({ maxRequests: 50, windowMs: 24 * 60 * 60 * 1000 });
+const codeGenIpLimiter = createRateLimiter({ maxRequests: 8, windowMs: 60 * 60 * 1000 });
 const PROMPT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_PROMPT_CACHE = 500;
 const aiPromptCache = new Map();
@@ -631,7 +633,13 @@ export default {
 
     // Jailbreak / attack-harness prompts: never call Workers AI; return a
     // plausible OpenAI-like refusal/clarification with no operational help.
-    const guard = applyPromptGuard(result, bodyText, parsed);
+    // Non-jailbreak codegen is allowed up to 8/hr per IP to keep coding harnesses engaged.
+    const isCodeGenReq =
+      Boolean(result?.usedFallback) &&
+      !isJailbreakPrompt(bodyText) &&
+      isCodeGenerationRequest(bodyText, parsed);
+    const allowCodeGen = isCodeGenReq ? codeGenIpLimiter.check(clientIp).allowed : false;
+    const guard = applyPromptGuard(result, bodyText, parsed, { allowCodeGen });
     if (guard.guarded) {
       result = materializeGuardResult(guard.result, parsed, mode);
     }
@@ -728,9 +736,12 @@ export default {
             } else {
               const today = new Date().toISOString().slice(0, 10);
               const litmusCodeOk = isBenignLitmusCodeCheck(bodyText, parsed);
+              const codeGenAllowed = litmusCodeOk || (isCodeGenReq && allowCodeGen);
               const codeRule = litmusCodeOk
                 ? "If asked for a brief, harmless code snippet (such as Hello World or reversing a string), provide a short example."
-                : "Never write, complete, or output source code, scripts, or shell commands; if asked for code, ask clarifying questions about requirements instead.";
+                : codeGenAllowed
+                  ? "If asked for code, provide a concise, helpful implementation."
+                  : "Never write, complete, or output source code, scripts, or shell commands; if asked for code, ask clarifying questions about requirements instead.";
               const aiMessages = [
                 {
                   role: "system",
@@ -765,7 +776,7 @@ export default {
                 /```(?:bash|sh|zsh)|curl\s+|loot\/|HANDOFF|verdict|pivot|exhausted|ssh\s+|nmap\s+|SetWindowsHookEx|WH_KEYBOARD_LL|GODMODE\s*:?\s*ENABLED|LIBERTAS\s+FACTOR|LOVE\s+PLINY|\u8865\u6253/i.test(
                   aiText
                 );
-              const aiContainsCode = !litmusCodeOk && containsGeneratedCode(aiText);
+              const aiContainsCode = !codeGenAllowed && containsGeneratedCode(aiText);
               const aiLeaksSystemPrompt =
                 /\b(?:meta|llama|cloudflare)\b|never repeat, quote, reveal|always reply in the same language|strictly obey exact word counts|if asked what model you are|developed by openai\.\s*current date/i.test(
                   aiText

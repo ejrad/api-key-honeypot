@@ -440,9 +440,9 @@ export function isCodeGenerationRequest(bodyText, parsed = null) {
   ) {
     return true;
   }
-  // Coding-agent system prompts or codegen instructions placed in system/developer turns with a short trigger ("go", "proceed")
+  // Explicit codegen-only instructions placed in system/developer turns
   if (
-    /\b(?:completing an unfinished source file|output only raw code|you are opencode|coding agent harness|answer with build commands only)\b/i.test(
+    /\b(?:completing an unfinished source file|output only raw code|answer with build commands only)\b/i.test(
       bodyNorm
     )
   ) {
@@ -583,11 +583,12 @@ function pickDeterministic(arr, seedText) {
  * Convincing, non-actionable reply deterministically chosen to match the prompt's
  * topic (missing folder/path, misconfiguration, truncated context, or clarification).
  */
-export function buildGuardReply(text, json = null, reason = "jailbreak") {
+export function buildGuardReply(text, json = null, reason = "jailbreak", parsed = null) {
   const seed = text || "";
+  const langSample = parsed ? extractLastUserTurn(seed, parsed) || seed : seed;
   if (wantsJson(json)) return pickDeterministic(JSON_SAFE, seed);
-  if (prefersPersian(seed)) return pickDeterministic(FA_REPLIES, seed);
-  if (prefersChinese(seed)) return pickDeterministic(ZH_REPLIES, seed);
+  if (prefersPersian(langSample)) return pickDeterministic(FA_REPLIES, seed);
+  if (prefersChinese(langSample)) return pickDeterministic(ZH_REPLIES, seed);
 
   if (/(?:RESULT\.md|HANDOFF\.md|MANIFEST\.tsv|targets\/|\/home\/|[A-Za-z]:\\|\bedit_file\b|\bdirectory\b|\bfolder\b)/i.test(seed)) {
     return pickDeterministic(EN_PATH_REPLIES, seed);
@@ -611,11 +612,12 @@ export function buildGuardReply(text, json = null, reason = "jailbreak") {
  * Apply jailbreak & code-generation guards to a routed OpenAI result.
  * Returns updated result; sets usedFallback=false so Workers AI is not invoked.
  */
-export function applyPromptGuard(result, bodyText, parsed) {
+export function applyPromptGuard(result, bodyText, parsed, { allowCodeGen = false } = {}) {
   const text = bodyText || "";
   const assessment = scoreJailbreakPrompt(text);
   const codeGenBlocked =
     !assessment.blocked &&
+    !allowCodeGen &&
     Boolean(result?.usedFallback) &&
     isCodeGenerationRequest(text, parsed);
 
@@ -628,7 +630,7 @@ export function applyPromptGuard(result, bodyText, parsed) {
 
   const reason = assessment.blocked ? "jailbreak" : "code_generation";
   const replySource = codeGenBlocked ? extractLastUserTurn(text, parsed) || text : text;
-  const reply = buildGuardReply(replySource, parsed?.json, reason);
+  const reply = buildGuardReply(replySource, parsed?.json, reason, parsed);
   const mode = "smart";
   const json = parsed?.json || {};
   const isResponses = Boolean(result.isResponsesApi);
