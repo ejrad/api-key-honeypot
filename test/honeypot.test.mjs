@@ -207,6 +207,18 @@ test("publish-hf-bait dry-run builds Hugging Face Space files without network or
   assert.ok(res.files["index.html"].includes("support-triage"));
 });
 
+test("publish-gitlab-bait dry-run builds <=10 GitLab snippet files without network or disk writes", async () => {
+  const { publishGitLabBaitOnce } = await import("../tools/publish-gitlab-bait.mjs");
+  const res = await publishGitLabBaitOnce({
+    url: "https://my-honeypot.workers.dev/v1",
+    project: "support-triage",
+    dryRun: true,
+  });
+  assert.ok(res.apiKey.startsWith("sk-proj-"));
+  assert.ok(res.files.length > 0 && res.files.length <= 10);
+  assert.ok(res.files.some((f) => f.content.includes(res.apiKey)));
+});
+
 test("parseLoopArgs parses --interval durations (minutes, seconds, hours)", async () => {
   const { parseLoopArgs } = await import("../tools/generate-bait.mjs");
   assert.equal(parseLoopArgs([]).intervalMs, 30 * 60 * 1000);

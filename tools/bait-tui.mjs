@@ -13,6 +13,7 @@ import { execFile } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { PRESETS, MODELS, publishBaitGistOnce } from "./generate-bait.mjs";
 import { publishHfBaitOnce } from "./publish-hf-bait.mjs";
+import { publishGitLabBaitOnce } from "./publish-gitlab-bait.mjs";
 
 const ESC = "\x1b";
 const ANSI = {
@@ -102,7 +103,15 @@ export function createTuiState() {
       count: 0,
       lastUrl: "",
     },
-    logs: [`[${estTime()}] TUI ready. Click buttons or press keys (g/h publish, G/H loop, q quit).`],
+    gitlab: {
+      loopActive: false,
+      intervalMin: 30,
+      nextRunAt: 0,
+      busy: false,
+      count: 0,
+      lastUrl: "",
+    },
+    logs: [`[${estTime()}] TUI ready. Click buttons or press keys (g/h/l publish, G/H/L loop, q quit).`],
     hitboxes: [],
   };
 }
@@ -165,16 +174,19 @@ export function renderTui(state, cols = 100, rows = 30, nowMs = Date.now()) {
   const leftW = Math.floor(w * 0.56);
   const rightX = leftW + 2;
   const rightW = w - rightX + 1;
-  const logH = Math.max(7, h - 18);
-  const topPanelH = Math.floor((h - logH - 2) / 2);
-  const hfY = 2 + topPanelH;
+  const logH = Math.max(6, h - 20);
+  const availLeft = h - logH - 2;
+  const panelH = Math.max(5, Math.floor(availLeft / 3));
+  const hfY = 2 + panelH;
+  const glY = 2 + panelH * 2;
+  const rightH = panelH * 3;
 
   // Panel 1: GitHub Gist
-  box(1, 2, leftW, topPanelH, "GitHub Gist (g / G)", ANSI.brightRed);
+  box(1, 2, leftW, panelH, "GitHub Gist (g / G)", ANSI.brightRed);
   const gistStatus = state.gist.busy
     ? `${ANSI.yellow}PUBLISHING...${ANSI.reset}`
     : state.gist.loopActive
-      ? `${ANSI.green}LOOP ACTIVE${ANSI.reset} (next in ${fmtDuration(state.gist.nextRunAt - nowMs)})`
+      ? `${ANSI.green}LOOP ACTIVE${ANSI.reset} (${fmtDuration(state.gist.nextRunAt - nowMs)})`
       : `${ANSI.dim}IDLE${ANSI.reset}`;
   put(3, 3, `Status: ${gistStatus}   Sent: ${ANSI.bold}${state.gist.count}${ANSI.reset}   Interval: ${ANSI.brightRed}${state.gist.intervalMin}m${ANSI.reset}`);
   put(3, 4, `Last: ${linkText(state.gist.lastUrl, leftW - 10)}`);
@@ -185,22 +197,14 @@ export function renderTui(state, cols = 100, rows = 30, nowMs = Date.now()) {
   gx = btn(gx, 5, "Publish Now", "gist_now", state.gist.busy);
   gx = btn(gx, 5, state.gist.loopActive ? "Stop Loop" : "Start Loop", "gist_loop", state.gist.loopActive);
   gx = btn(gx, 5, "-5m", "gist_dec");
-  gx = btn(gx, 5, "+5m", "gist_inc");
-  if (topPanelH >= 7) {
-    let qx = 3;
-    put(qx, 6, `${ANSI.dim}Quick:${ANSI.reset}`);
-    qx += 7;
-    for (const mins of [1, 5, 15, 30, 60]) {
-      qx = btn(qx, 6, `${mins}m`, "gist_set", state.gist.intervalMin === mins, mins);
-    }
-  }
+  btn(gx, 5, "+5m", "gist_inc");
 
   // Panel 2: Hugging Face
-  box(1, hfY, leftW, topPanelH, "Hugging Face (h / H)", ANSI.crimson);
+  box(1, hfY, leftW, panelH, "Hugging Face (h / H)", ANSI.crimson);
   const hfStatus = state.hf.busy
     ? `${ANSI.yellow}PUBLISHING...${ANSI.reset}`
     : state.hf.loopActive
-      ? `${ANSI.green}LOOP ACTIVE${ANSI.reset} (next in ${fmtDuration(state.hf.nextRunAt - nowMs)})`
+      ? `${ANSI.green}LOOP ACTIVE${ANSI.reset} (${fmtDuration(state.hf.nextRunAt - nowMs)})`
       : `${ANSI.dim}IDLE${ANSI.reset}`;
   put(3, hfY + 1, `Status: ${hfStatus}   Sent: ${ANSI.bold}${state.hf.count}${ANSI.reset}   Interval: ${ANSI.brightRed}${state.hf.intervalMin}m${ANSI.reset}`);
   put(3, hfY + 2, `Last: ${linkText(state.hf.lastUrl, leftW - 10)}`);
@@ -212,17 +216,29 @@ export function renderTui(state, cols = 100, rows = 30, nowMs = Date.now()) {
   fx = btn(fx, hfY + 3, state.hf.loopActive ? "Stop Loop" : "Start Loop", "hf_loop", state.hf.loopActive);
   fx = btn(fx, hfY + 3, "-5m", "hf_dec");
   fx = btn(fx, hfY + 3, "+5m", "hf_inc");
-  if (topPanelH >= 7) {
-    let tx = 3;
-    put(tx, hfY + 4, `${ANSI.dim}Type:${ANSI.reset}`);
-    tx += 6;
-    for (const t of ["space", "model", "dataset"]) {
-      tx = btn(tx, hfY + 4, t, "hf_type", state.hfType === t, t);
-    }
+  for (const t of ["space", "model", "dataset"]) {
+    fx = btn(fx, hfY + 3, t, "hf_type", state.hfType === t, t);
   }
 
-  // Panel 3: Right Config & Presets
-  const rightH = topPanelH * 2;
+  // Panel 3: GitLab Snippets
+  box(1, glY, leftW, panelH, "GitLab Snippets (l / L)", ANSI.brightRed);
+  const glStatus = state.gitlab.busy
+    ? `${ANSI.yellow}PUBLISHING...${ANSI.reset}`
+    : state.gitlab.loopActive
+      ? `${ANSI.green}LOOP ACTIVE${ANSI.reset} (${fmtDuration(state.gitlab.nextRunAt - nowMs)})`
+      : `${ANSI.dim}IDLE${ANSI.reset}`;
+  put(3, glY + 1, `Status: ${glStatus}   Sent: ${ANSI.bold}${state.gitlab.count}${ANSI.reset}   Interval: ${ANSI.brightRed}${state.gitlab.intervalMin}m${ANSI.reset}`);
+  put(3, glY + 2, `Last: ${linkText(state.gitlab.lastUrl, leftW - 10)}`);
+  if (/^https?:\/\//.test(state.gitlab.lastUrl)) {
+    addHit(3, glY + 2, leftW - 2, "open_url", state.gitlab.lastUrl);
+  }
+  let lx = 3;
+  lx = btn(lx, glY + 3, "Publish Now", "gitlab_now", state.gitlab.busy);
+  lx = btn(lx, glY + 3, state.gitlab.loopActive ? "Stop Loop" : "Start Loop", "gitlab_loop", state.gitlab.loopActive);
+  lx = btn(lx, glY + 3, "-5m", "gitlab_dec");
+  btn(lx, glY + 3, "+5m", "gitlab_inc");
+
+  // Panel 4: Right Config & Presets
   box(rightX, 2, rightW, rightH, "Config & Presets", ANSI.brightRed);
   let sx = rightX + 2;
   put(sx, 3, `${ANSI.dim}Key:${ANSI.reset}`);
@@ -273,7 +289,7 @@ export function findHitbox(hitboxes, x, y) {
 }
 
 export async function runPublish(state, target) {
-  const slot = target === "gist" ? state.gist : state.hf;
+  const slot = target === "gist" ? state.gist : target === "hf" ? state.hf : state.gitlab;
   if (slot.busy) return;
   slot.busy = true;
 
@@ -298,7 +314,7 @@ export async function runPublish(state, target) {
       });
       slot.count += 1;
       slot.lastUrl = res.htmlUrl || "(dry-run)";
-    } else {
+    } else if (target === "hf") {
       const res = await publishHfBaitOnce({
         style: state.style,
         model: chosenModel === "random" ? undefined : chosenModel,
@@ -308,6 +324,15 @@ export async function runPublish(state, target) {
       });
       slot.count += 1;
       slot.lastUrl = res.url || "(dry-run)";
+    } else {
+      const res = await publishGitLabBaitOnce({
+        style: state.style,
+        model: chosenModel === "random" ? undefined : chosenModel,
+        project: chosenPreset,
+        dryRun: state.dryRun,
+      });
+      slot.count += 1;
+      slot.lastUrl = res.webUrl || "(dry-run)";
     }
   } catch (err) {
     pushLog(state, `${ANSI.red}[${target}] Error: ${err?.message || err}${ANSI.reset}`);
@@ -327,6 +352,8 @@ export function applyAction(state, id, payload, triggerPublish, nowMs = Date.now
     triggerPublish("gist");
   } else if (id === "hf_now") {
     triggerPublish("hf");
+  } else if (id === "gitlab_now") {
+    triggerPublish("gitlab");
   } else if (id === "gist_loop") {
     state.gist.loopActive = !state.gist.loopActive;
     state.gist.nextRunAt = state.gist.loopActive ? nowMs + state.gist.intervalMin * 60_000 : 0;
@@ -337,6 +364,11 @@ export function applyAction(state, id, payload, triggerPublish, nowMs = Date.now
     state.hf.nextRunAt = state.hf.loopActive ? nowMs + state.hf.intervalMin * 60_000 : 0;
     pushLog(state, `Hugging Face auto-loop ${state.hf.loopActive ? `STARTED (${state.hf.intervalMin}m)` : "STOPPED"}.`);
     if (state.hf.loopActive && !state.hf.busy) triggerPublish("hf");
+  } else if (id === "gitlab_loop") {
+    state.gitlab.loopActive = !state.gitlab.loopActive;
+    state.gitlab.nextRunAt = state.gitlab.loopActive ? nowMs + state.gitlab.intervalMin * 60_000 : 0;
+    pushLog(state, `GitLab auto-loop ${state.gitlab.loopActive ? `STARTED (${state.gitlab.intervalMin}m)` : "STOPPED"}.`);
+    if (state.gitlab.loopActive && !state.gitlab.busy) triggerPublish("gitlab");
   } else if (id === "gist_inc" || id === "gist_dec") {
     const delta = id === "gist_inc" ? 5 : -5;
     state.gist.intervalMin = Math.max(1, state.gist.intervalMin + delta);
@@ -345,6 +377,10 @@ export function applyAction(state, id, payload, triggerPublish, nowMs = Date.now
     const delta = id === "hf_inc" ? 5 : -5;
     state.hf.intervalMin = Math.max(1, state.hf.intervalMin + delta);
     if (state.hf.loopActive) state.hf.nextRunAt = nowMs + state.hf.intervalMin * 60_000;
+  } else if (id === "gitlab_inc" || id === "gitlab_dec") {
+    const delta = id === "gitlab_inc" ? 5 : -5;
+    state.gitlab.intervalMin = Math.max(1, state.gitlab.intervalMin + delta);
+    if (state.gitlab.loopActive) state.gitlab.nextRunAt = nowMs + state.gitlab.intervalMin * 60_000;
   } else if (id === "gist_set") {
     state.gist.intervalMin = Number(payload) || 30;
     if (state.gist.loopActive) state.gist.nextRunAt = nowMs + state.gist.intervalMin * 60_000;
@@ -407,6 +443,10 @@ function startInteractiveTui() {
       state.hf.nextRunAt = now + state.hf.intervalMin * 60_000;
       triggerPublish("hf");
     }
+    if (state.gitlab.loopActive && !state.gitlab.busy && now >= state.gitlab.nextRunAt) {
+      state.gitlab.nextRunAt = now + state.gitlab.intervalMin * 60_000;
+      triggerPublish("gitlab");
+    }
     draw();
   }, 1000);
 
@@ -441,6 +481,8 @@ function startInteractiveTui() {
     else if (chunk === "G") applyAction(state, "gist_loop", null, triggerPublish);
     else if (chunk === "h") applyAction(state, "hf_now", null, triggerPublish);
     else if (chunk === "H") applyAction(state, "hf_loop", null, triggerPublish);
+    else if (chunk === "l") applyAction(state, "gitlab_now", null, triggerPublish);
+    else if (chunk === "L") applyAction(state, "gitlab_loop", null, triggerPublish);
     else if (chunk === "d" || chunk === "D") applyAction(state, "toggle_dry", null, triggerPublish);
     else if (chunk === "m") applyAction(state, "model_next", null, triggerPublish);
     else if (chunk === "s") applyAction(state, "style_set", state.style === "proj" ? "legacy" : "proj", triggerPublish);
