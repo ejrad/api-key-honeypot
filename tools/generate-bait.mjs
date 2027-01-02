@@ -456,7 +456,7 @@ export function saveKeyToStore(keysFile, apiKey, hardLimit) {
   fs.writeFileSync(keysFile, JSON.stringify(store, null, 2) + "\n", "utf8");
 }
 
-function syncSecrets() {
+export function syncSecrets() {
   return new Promise((resolve, reject) => {
     execFile(
       "node",

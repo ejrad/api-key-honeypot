@@ -192,6 +192,21 @@ test("generate-bait produces valid-looking keys and base_url snippets", () => {
   assert.match(snippets.shellExport, /OPENAI_BASE_URL/);
 });
 
+test("publish-hf-bait dry-run builds Hugging Face Space files without network or disk writes", async () => {
+  const { publishHfBaitOnce } = await import("../tools/publish-hf-bait.mjs");
+  const res = await publishHfBaitOnce({
+    url: "https://my-honeypot.workers.dev/v1",
+    project: "support-triage",
+    type: "space",
+    dryRun: true,
+  });
+  assert.ok(res.apiKey.startsWith("sk-proj-"));
+  assert.equal(res.type, "space");
+  assert.ok(Object.values(res.files).some((content) => content.includes(res.apiKey)));
+  assert.ok(res.files["README.md"].includes("sdk: static"));
+  assert.ok(res.files["index.html"].includes("support-triage"));
+});
+
 test("Smart challenge solver passes real scanner liveness & negative checks", async () => {
   const srv = await startTestServer("test-secret-token", { rateLimitMax: 100 });
   try {

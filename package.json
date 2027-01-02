@@ -9,6 +9,7 @@
     "start": "node src/local-server.mjs",
     "test": "node --test test/*.test.mjs",
     "bait": "node tools/generate-bait.mjs",
+    "bait:hf": "node tools/publish-hf-bait.mjs",
     "analyze": "node tools/analyze-logs.mjs",
     "fingerprints": "node tools/fingerprint-report.mjs",
     "export": "node tools/export-interesting.mjs",
